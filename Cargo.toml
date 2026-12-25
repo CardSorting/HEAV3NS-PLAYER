@@ -1,0 +1,52 @@
+# [LAYER: INFRASTRUCTURE]
+[package]
+name = "heav3ns-player"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Specialized autonomous player & verification harness for HEAV3NS-CLIENT uniting elsword-client-core, HEAV3NS-MICRO spatial/CUA/telemetry substrates, and HEAV3NS-FLOW inference/knowledge/computer-use gateways"
+
+[[bin]]
+name = "heav3ns-player"
+path = "src/main.rs"
+
+[lib]
+name = "heav3ns_player"
+path = "src/lib.rs"
+
+[dependencies]
+# 1. HEAV3NS-CLIENT pure-Rust 2.5D LineMap physics, combat & KNC/UDP protocol core
+elsword-client-core = { path = "/Users/bozoegg/Downloads/HEAV3NS-GAME/HEAV3NS-CLIENT-main/core" }
+
+# 2. HEAV3NS-MICRO spatial action mediation, CUA orchestrator, rewind arena, telemetry & Joyzoning
+heav3ns-micro = { path = "/Users/bozoegg/Desktop/HEAV3NS-MICRO copy" }
+heav3ns-telemetry = { path = "/Users/bozoegg/Desktop/HEAV3NS-MICRO copy/crates/heav3ns-telemetry" }
+meow-joy = { path = "/Users/bozoegg/Desktop/HEAV3NS-MICRO copy/crates/meow-joy", default-features = false }
+
+# 3. Async runtime, Axum control-plane HTTP/SSE API, and HEAV3NS-FLOW gateway client
+tokio = { version = "1.40", features = ["full"] }
+axum = { version = "0.7" }
+tower = { version = "0.4", features = ["util"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+futures = "0.3"
+parking_lot = "0.12"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

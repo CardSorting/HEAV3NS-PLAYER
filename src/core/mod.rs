@@ -1,0 +1,11 @@
+// [LAYER: CORE]
+pub mod cua_settlement;
+pub mod flight_suite;
+pub mod harness_orchestrator;
+pub mod harness_scene_runner;
+pub mod narrative_phase_engine;
+pub mod pencil_preview;
+pub mod scenario_presets;
+pub mod social_legion;
+pub mod social_reflex;
+pub mod strategy_planner;
