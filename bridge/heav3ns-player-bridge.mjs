@@ -29,6 +29,7 @@ const visionHz = Math.max(0, Math.min(2, Number(getArg("--vision-hz", "0.5"))));
 const visionWidth = Math.max(256, Math.min(1024, Number(getArg("--vision-width", "512"))));
 const showHud = process.argv.includes("--hud");
 const dryRun = process.argv.includes("--dry-run");
+const rpRoomOnly = !process.argv.includes("--allow-town-walk");
 
 async function discoverTargetWs() {
   const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
@@ -115,6 +116,7 @@ async function main() {
       personaId: `persona_${personaSlug}`,
       displayName,
       modelId: modelOverride,
+      rpRoomOnly,
     })})`
   );
   if (showHud) {
@@ -123,7 +125,7 @@ async function main() {
 
   const visionIntervalMs = visionHz > 0 ? Math.round(1000 / visionHz) : 0;
   console.log(
-    `[BRIDGE] Living world loop active at ${hz} Hz (async_strategy=true, vision=${visionHz} Hz @ ${visionWidth}px, hud=${showHud}). Ctrl+C to stop.`
+    `[BRIDGE] RP room bridge active at ${hz} Hz (rpRoomOnly=${rpRoomOnly}, async_strategy=true, vision=${visionHz} Hz @ ${visionWidth}px, hud=${showHud}). Ctrl+C to stop.`
   );
 
   const intervalMs = Math.round(1000 / hz);

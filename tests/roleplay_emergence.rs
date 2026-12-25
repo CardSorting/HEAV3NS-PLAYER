@@ -763,3 +763,424 @@ async fn test_rich_cross_model_emergence_fingerprints_and_unique_persona_voices(
         "Expected character-specific expressions/hooks in transcript: {combined_text}"
     );
 }
+
+#[tokio::test]
+async fn test_rp_room_slot_only_policy_blocks_towns_sparring_pvp_and_dungeons() {
+    use heav3ns_player::domain::action_types::SpatialUiRequest;
+    use heav3ns_player::{
+        validate_room_mode, validate_rp_slot_index, validate_server_rp_endpoint,
+        validate_zone_entry, ZoneContainmentPolicy, ZoneKind,
+    };
+
+    let policy = ZoneContainmentPolicy::RpRoomSlotOnly;
+    assert!(validate_zone_entry(policy, ZoneKind::RpRoomSlot).is_ok());
+    assert!(validate_zone_entry(policy, ZoneKind::TownVillage).is_err());
+    assert!(validate_zone_entry(policy, ZoneKind::SparringZone).is_err());
+    assert!(validate_zone_entry(policy, ZoneKind::PvpArena).is_err());
+    assert!(validate_zone_entry(policy, ZoneKind::DungeonInstance).is_err());
+
+    assert!(validate_room_mode(policy, "roleplay_room").is_ok());
+    assert!(validate_room_mode(policy, "free_training").is_err());
+    assert!(validate_room_mode(policy, "team_match").is_err());
+    assert!(validate_room_mode(policy, "survival").is_err());
+
+    assert_eq!(validate_rp_slot_index(0).expect("slot 0"), "red");
+    assert_eq!(validate_rp_slot_index(3).expect("slot 3"), "blue");
+    assert!(validate_rp_slot_index(4).is_err());
+
+    // Server endpoint allowlist blocks towns (/v1/presence, /v1/chat), PvP, and dungeons!
+    assert!(validate_server_rp_endpoint(policy, "/v1/auth/register").is_ok());
+    assert!(validate_server_rp_endpoint(policy, "/v1/sparring/rooms").is_ok());
+    assert!(validate_server_rp_endpoint(policy, "/v1/sparring/rooms/spr_1/join").is_ok());
+    assert!(validate_server_rp_endpoint(policy, "/v1/presence/heartbeat").is_err());
+    assert!(validate_server_rp_endpoint(policy, "/v1/chat/send").is_err());
+    assert!(validate_server_rp_endpoint(policy, "/v1/pvp/arena/enqueue").is_err());
+    assert!(validate_server_rp_endpoint(policy, "/api/dungeon/queue").is_err());
+
+    // PlayerHarness defaults to RpRoomSlotOnly: stays seated (move_x=0, no world travel) & blocks town/sparring/PvP UI clicks
+    let tmp = TempDir::new().expect("tempdir");
+    let mut stack = build_harness_stack(
+        tmp.path(),
+        RoleplayPosture::WorldAutonomous,
+        offline_flow_cfg(),
+    )
+    .expect("stack");
+    assert_eq!(stack.harness.zone_policy(), ZoneContainmentPolicy::RpRoomSlotOnly);
+
+    let mut world = build_living_world("rp-only-test", "tpl_velder_shadows").expect("world");
+    let cast = spawn_persona_cohort(
+        &mut world,
+        &[("aisha".to_string(), None), ("raven".to_string(), None)],
+        DEFAULT_MODAL_MODEL,
+    )
+    .expect("spawn");
+    let obs = world.observe_as(&cast[0].persona_id).expect("obs");
+
+    let frame = stack
+        .harness
+        .process_observation(&obs, 1.0 / 60.0, true)
+        .await
+        .expect("tick");
+    assert_eq!(frame.reflex_reason, "rp_room_slot_seated");
+    assert_eq!(frame.input.move_x, 0);
+    assert!(!frame.input.jump);
+    assert!(!frame.input.sprint);
+    assert!(frame.social.travel_world_slug.is_none());
+
+    // Town map, sparring combat stage launch, and PvP UI clicks MUST be denied!
+    for (tid, goal) in [
+        ("btn-world-map", "Open Elrios World Map"),
+        ("data-spar-launch", "Enter 3D Scene sparring stage"),
+        ("btn-pvp-arena", "Queue PvP Arena"),
+        ("btn-dungeon-queue", "Enter Dungeon"),
+    ] {
+        let res = stack
+            .harness
+            .execute_spatial_ui_action(
+                &obs,
+                &SpatialUiRequest {
+                    target_id: Some(tid.to_string()),
+                    som_id: None,
+                    action: "click".to_string(),
+                    value: None,
+                    goal: goal.to_string(),
+                },
+            )
+            .await;
+        assert!(
+            res.is_err(),
+            "Expected RpRoomSlotOnly to block spatial UI '{tid}' ({goal})"
+        );
+    }
+
+    // Opening Roleplay Rooms remains allowed
+    let allowed = stack
+        .harness
+        .execute_spatial_ui_action(
+            &obs,
+            &SpatialUiRequest {
+                target_id: Some("btn-roleplay-room".to_string()),
+                som_id: Some(1),
+                action: "click".to_string(),
+                value: None,
+                goal: "Open Roleplay Rooms".to_string(),
+            },
+        )
+        .await;
+    assert!(allowed.is_ok(), "Opening RP room UI must be allowed");
+}
+
+#[tokio::test]
+async fn test_live_server_rp_room_population_enforces_four_slots_and_blocks_sparring_rooms() {
+    use axum::extract::{Path, State};
+    use axum::http::StatusCode;
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use heav3ns_player::plumbing::roleplay_catalog::find_story_template;
+    use heav3ns_player::{
+        spawn_cohort_preset, HeavensServerRpRoomClient, ServerRpRoomConfig, ServerRpRoomRecord,
+        ServerRpSlotRecord, ZoneContainmentPolicy,
+    };
+    use serde_json::{json, Value};
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+    use tokio::net::TcpListener;
+
+    #[derive(Default)]
+    struct MockServerState {
+        rooms: BTreeMap<String, ServerRpRoomRecord>,
+        chronicles: usize,
+        leaves: usize,
+    }
+
+    let state = Arc::new(Mutex::new(MockServerState::default()));
+    {
+        // Pre-seed a combat sparring room (free_training) that harnesses MUST NOT join!
+        let mut st = state.lock().expect("lock");
+        st.rooms.insert(
+            "spr_combat_1".to_string(),
+            ServerRpRoomRecord {
+                room_id: "spr_combat_1".to_string(),
+                room_code: "HV-COMBAT".to_string(),
+                channel_id: "PCC_RECRUIT".to_string(),
+                mode: "free_training".to_string(),
+                theme: "fantasy".to_string(),
+                mood: "twilight".to_string(),
+                title: "Combat Sparring Zone".to_string(),
+                scenario: "No harnesses allowed".to_string(),
+                stage_slug: "training_room".to_string(),
+                host_account_id: "host_1".to_string(),
+                host_nickname: "Camilla".to_string(),
+                max_players: 4,
+                slots: vec![],
+                chronicles: vec![],
+            },
+        );
+    }
+
+    let app = Router::new()
+        .route(
+            "/v1/auth/register",
+            post(|Json(body): Json<Value>| async move {
+                let u = body
+                    .get("username")
+                    .and_then(Value::as_str)
+                    .unwrap_or("bot");
+                (
+                    StatusCode::CREATED,
+                    Json(json!({
+                        "ok": true,
+                        "token": format!("tok_{u}"),
+                        "account": { "account_id": format!("acc_{u}"), "username": u }
+                    })),
+                )
+            }),
+        )
+        .route(
+            "/v1/sparring/rooms",
+            get(|State(st): State<Arc<Mutex<MockServerState>>>| async move {
+                let rooms: Vec<ServerRpRoomRecord> =
+                    st.lock().expect("lock").rooms.values().cloned().collect();
+                Json(json!({ "ok": true, "rooms": rooms }))
+            })
+            .post(
+                |State(st): State<Arc<Mutex<MockServerState>>>, Json(body): Json<Value>| async move {
+                    let host_nick = body
+                        .get("host_nickname")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Host")
+                        .to_string();
+                    let host_hero = body
+                        .get("host_hero_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("aisha")
+                        .to_string();
+                    let model_id = body
+                        .get("model_id")
+                        .and_then(Value::as_str)
+                        .map(ToString::to_string);
+                    let mut slots = Vec::new();
+                    for idx in 0..4 {
+                        slots.push(ServerRpSlotRecord {
+                            slot_index: idx,
+                            team: if idx < 2 { "red" } else { "blue" }.to_string(),
+                            open: true,
+                            occupant_account_id: if idx == 0 {
+                                Some("acc_rp_persona_aisha_0".to_string())
+                            } else {
+                                None
+                            },
+                            occupant_nickname: if idx == 0 { Some(host_nick.clone()) } else { None },
+                            occupant_hero_id: if idx == 0 { Some(host_hero.clone()) } else { None },
+                            ready: idx == 0,
+                            is_host: idx == 0,
+                            is_ai_harness: idx == 0,
+                            model_id: if idx == 0 { model_id.clone() } else { None },
+                        });
+                    }
+                    let room = ServerRpRoomRecord {
+                        room_id: "spr_rp_live_1".to_string(),
+                        room_code: "HV-RP0001".to_string(),
+                        channel_id: "PCC_ROLEPLAY".to_string(),
+                        mode: body
+                            .get("mode")
+                            .and_then(Value::as_str)
+                            .unwrap_or("roleplay_room")
+                            .to_string(),
+                        theme: body
+                            .get("theme")
+                            .and_then(Value::as_str)
+                            .unwrap_or("drama")
+                            .to_string(),
+                        mood: body
+                            .get("mood")
+                            .and_then(Value::as_str)
+                            .unwrap_or("midnight")
+                            .to_string(),
+                        title: body
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .unwrap_or("RP Room")
+                            .to_string(),
+                        scenario: body
+                            .get("scenario")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        stage_slug: "training_room".to_string(),
+                        host_account_id: "acc_rp_persona_aisha_0".to_string(),
+                        host_nickname: host_nick,
+                        max_players: 4,
+                        slots,
+                        chronicles: vec![],
+                    };
+                    st.lock()
+                        .expect("lock")
+                        .rooms
+                        .insert(room.room_id.clone(), room.clone());
+                    Json(json!({ "ok": true, "room": room }))
+                },
+            ),
+        )
+        .route(
+            "/v1/sparring/rooms/:room_id/join",
+            post(
+                |State(st): State<Arc<Mutex<MockServerState>>>,
+                 Path(room_id): Path<String>,
+                 Json(body): Json<Value>| async move {
+                    let mut guard = st.lock().expect("lock");
+                    let Some(room) = guard.rooms.get_mut(&room_id) else {
+                        return (StatusCode::NOT_FOUND, Json(json!({ "ok": false })));
+                    };
+                    if body.get("rp_room_only").and_then(Value::as_bool).unwrap_or(false)
+                        && room.mode != "roleplay_room"
+                    {
+                        return (
+                            StatusCode::FORBIDDEN,
+                            Json(json!({ "ok": false, "error": "RP_ROOM_ONLY_POLICY" })),
+                        );
+                    }
+                    let pref = body
+                        .get("preferred_slot")
+                        .and_then(Value::as_u64)
+                        .map(|n| n as usize);
+                    let nick = body
+                        .get("nickname")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Guest")
+                        .to_string();
+                    let hero = body
+                        .get("hero_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("elsword")
+                        .to_string();
+                    let model = body
+                        .get("model_id")
+                        .and_then(Value::as_str)
+                        .map(ToString::to_string);
+                    if let Some(slot) = room.slots.iter_mut().find(|s| {
+                        pref.map(|p| s.slot_index == p).unwrap_or(true)
+                            && s.occupant_account_id.is_none()
+                    }) {
+                        slot.occupant_account_id = Some(format!("acc_{}", slot.slot_index));
+                        slot.occupant_nickname = Some(nick);
+                        slot.occupant_hero_id = Some(hero);
+                        slot.is_ai_harness = true;
+                        slot.model_id = model;
+                        slot.ready = true;
+                    }
+                    (StatusCode::OK, Json(json!({ "ok": true, "room": room.clone() })))
+                },
+            ),
+        )
+        .route(
+            "/v1/sparring/rooms/:room_id/chronicle",
+            post(
+                |State(st): State<Arc<Mutex<MockServerState>>>,
+                 Path(_room_id): Path<String>,
+                 Json(body): Json<Value>| async move {
+                    st.lock().expect("lock").chronicles += 1;
+                    Json(json!({
+                        "ok": true,
+                        "entry": {
+                            "id": "chr_1",
+                            "sender": body.get("sender").and_then(Value::as_str).unwrap_or("Aisha"),
+                            "kind": body.get("kind").and_then(Value::as_str).unwrap_or("dialogue"),
+                            "text": body.get("text").and_then(Value::as_str).unwrap_or(""),
+                            "created_at": "2026-12-25T00:00:00Z"
+                        }
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/sparring/rooms/:room_id/leave",
+            post(
+                |State(st): State<Arc<Mutex<MockServerState>>>, Path(_room_id): Path<String>| async move {
+                    st.lock().expect("lock").leaves += 1;
+                    Json(json!({ "ok": true }))
+                },
+            ),
+        )
+        .with_state(Arc::clone(&state));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let server_task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let client = HeavensServerRpRoomClient::new(ServerRpRoomConfig {
+        base_url: format!("http://{addr}"),
+        zone_policy: ZoneContainmentPolicy::RpRoomSlotOnly,
+        timeout_ms: 3_000,
+    })
+    .expect("client");
+
+    let mut world = build_living_world("pop-test", "tpl_velder_shadows").expect("world");
+    let cast = spawn_cohort_preset(
+        &mut world,
+        "velder_mystery_salon",
+        DEFAULT_MODAL_MODEL,
+        &["claude-sonnet-4".to_string(), "gpt-4o".to_string()],
+    )
+    .expect("cast");
+    assert_eq!(cast.len(), 4);
+
+    let story = find_story_template("tpl_velder_shadows");
+    let pop = client
+        .populate_rp_room_with_personas(&cast, &story, None)
+        .await
+        .expect("populate 4 RP slots");
+    assert_eq!(pop.room.mode, "roleplay_room");
+    assert_eq!(pop.populated_slots.len(), 4);
+    assert!(pop.room.slots.iter().all(|s| s.is_ai_harness && s.occupant_nickname.is_some()));
+
+    // Attempting to populate > 4 slots MUST fail
+    let mut five = cast.clone();
+    five.push(cast[0].clone());
+    assert!(client
+        .populate_rp_room_with_personas(&five, &story, None)
+        .await
+        .is_err());
+
+    // Attempting to join a combat sparring room (`free_training`) MUST be rejected (403 -> PostureDenied)!
+    let bad_join = client
+        .join_rp_room_slot(
+            &pop.populated_slots[0].bearer_token,
+            "spr_combat_1",
+            &cast[0],
+            Some(0),
+        )
+        .await;
+    assert!(bad_join.is_err(), "Joining a free_training sparring room must fail!");
+
+    // Listing RP rooms filters out combat sparring rooms automatically
+    let rp_only_list = client.list_rp_rooms().await.expect("list");
+    assert_eq!(rp_only_list.len(), 1);
+    assert_eq!(rp_only_list[0].room_id, "spr_rp_live_1");
+
+    // Post in-character chronicle & cleanly leave all 4 slots
+    let entry = client
+        .append_rp_chronicle(
+            &pop.populated_slots[0].bearer_token,
+            &pop.room.room_id,
+            "Aisha",
+            "dialogue",
+            "Honestly, does nobody read the footnotes on Velder's twilight ciphers?",
+        )
+        .await
+        .expect("chronicle");
+    assert_eq!(entry.sender, "Aisha");
+
+    for sess in &pop.populated_slots {
+        client
+            .leave_rp_room(&sess.bearer_token, &pop.room.room_id)
+            .await
+            .expect("leave");
+    }
+    assert_eq!(state.lock().expect("lock").chronicles, 1);
+    assert_eq!(state.lock().expect("lock").leaves, 4);
+
+    server_task.abort();
+}

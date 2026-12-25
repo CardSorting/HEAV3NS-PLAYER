@@ -37,7 +37,17 @@ use crate::infrastructure::micro_spatial_adapter::MicroSpatialAdapter;
 use crate::infrastructure::micro_telemetry_sink::MicroTelemetrySink;
 use crate::infrastructure::persona_silo_pool::PersonaSiloPool;
 use crate::infrastructure::phase_plan_store::FileNarrativePhaseStore;
+pub use crate::infrastructure::server_rp_room_client::{
+    HeavensServerRpRoomClient, PopulatedRpSlotSession, RpRoomPopulationReport,
+    ServerRpChronicleEntry, ServerRpRoomConfig, ServerRpRoomRecord, ServerRpSlotRecord,
+    DEFAULT_HEAV3NS_SERVER_URL,
+};
 use crate::infrastructure::world_chronicle_blackboard::WorldChronicleBlackboard;
+pub use crate::plumbing::rp_room_policy::{
+    validate_room_mode, validate_rp_slot_index, validate_server_rp_endpoint,
+    validate_spatial_ui_target, validate_zone_entry, ZoneContainmentPolicy, ZoneKind,
+    RP_ROOM_CHANNEL_ID, RP_ROOM_MAX_SLOTS, RP_ROOM_MODE,
+};
 pub use crate::personas::blueprint::{
     BehavioralPriors, PersonaBlueprint, PersonaFactoryDescriptor, PersonaSpawnOptions,
     SpeechRegister,

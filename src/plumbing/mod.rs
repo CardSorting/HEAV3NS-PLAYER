@@ -4,6 +4,7 @@ pub mod context_hysteresis;
 pub mod crc32;
 pub mod emergence_math;
 pub mod roleplay_catalog;
+pub mod rp_room_policy;
 pub mod silo_memory_math;
 pub mod social_initiative;
 pub mod social_rail_math;

@@ -18,6 +18,7 @@
     personaId: "persona_aisha",
     displayName: "Aisha",
     modelId: "meta-models/Muse-Glimmer-1.5-30B-NVFP4",
+    rpRoomOnly: true,
     lastHumanInputAt: 0,
     humanHoldMs: 1400,
     manualPauseLatched: false,
@@ -42,6 +43,7 @@
     if (opts.personaId) state.personaId = String(opts.personaId);
     if (opts.displayName) state.displayName = String(opts.displayName);
     if (opts.modelId) state.modelId = String(opts.modelId);
+    if (typeof opts.rpRoomOnly === "boolean") state.rpRoomOnly = opts.rpRoomOnly;
   }
 
   function releaseAllHeld() {
@@ -305,37 +307,42 @@
     }
 
     const social = frame.social || { hold_codes: [], tap_codes: [] };
-    const nextHold = new Set(social.hold_codes || []);
 
-    state.syntheticDispatchDepth += 1;
-    try {
-      for (const oldCode of Array.from(state.heldKeys)) {
-        if (!nextHold.has(oldCode)) {
-          window.dispatchEvent(new KeyboardEvent("keyup", { code: oldCode, key: oldCode, bubbles: true }));
-          state.heldKeys.delete(oldCode);
+    // Under RP-Room-Slot-Only initial-test containment: NEVER walk in towns, NEVER launch sparring stages, NEVER travel!
+    if (state.rpRoomOnly) {
+      releaseAllHeld();
+    } else {
+      const nextHold = new Set(social.hold_codes || []);
+      state.syntheticDispatchDepth += 1;
+      try {
+        for (const oldCode of Array.from(state.heldKeys)) {
+          if (!nextHold.has(oldCode)) {
+            window.dispatchEvent(new KeyboardEvent("keyup", { code: oldCode, key: oldCode, bubbles: true }));
+            state.heldKeys.delete(oldCode);
+          }
         }
-      }
-      for (const code of nextHold) {
-        if (!state.heldKeys.has(code)) {
+        for (const code of nextHold) {
+          if (!state.heldKeys.has(code)) {
+            window.dispatchEvent(new KeyboardEvent("keydown", { code, key: code, bubbles: true }));
+            state.heldKeys.add(code);
+          }
+        }
+        for (const code of social.tap_codes || []) {
           window.dispatchEvent(new KeyboardEvent("keydown", { code, key: code, bubbles: true }));
-          state.heldKeys.add(code);
+          window.dispatchEvent(new KeyboardEvent("keyup", { code, key: code, bubbles: true }));
         }
+      } finally {
+        state.syntheticDispatchDepth -= 1;
       }
-      for (const code of social.tap_codes || []) {
-        window.dispatchEvent(new KeyboardEvent("keydown", { code, key: code, bubbles: true }));
-        window.dispatchEvent(new KeyboardEvent("keyup", { code, key: code, bubbles: true }));
-      }
-    } finally {
-      state.syntheticDispatchDepth -= 1;
     }
 
-    // Dispatch live unique chat, emotes, whispers, and Elrios world travel natively!
+    // Dispatch live unique in-room chat, emotes, and whispers; block town portal travel when rpRoomOnly=true
     if (social.emote_action) submitChatText(social.emote_action);
     if (social.chat_line) submitChatText(social.chat_line);
     if (social.whisper_to && social.whisper_text) {
       submitChatText(`/w ${social.whisper_to} ${social.whisper_text}`);
     }
-    if (social.travel_world_slug && typeof window.__HEAV3NS__?.travelToWorld === "function") {
+    if (!state.rpRoomOnly && social.travel_world_slug && typeof window.__HEAV3NS__?.travelToWorld === "function") {
       window.__HEAV3NS__.travelToWorld(String(social.travel_world_slug));
     }
   }

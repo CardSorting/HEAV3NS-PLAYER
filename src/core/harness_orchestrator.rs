@@ -43,6 +43,7 @@ use crate::domain::silo_types::{
 };
 use crate::personas::blueprint::{PersonaFactoryDescriptor, PersonaSpawnOptions};
 use crate::personas::factory::{IPersonaFactory, PersonaFactoryRegistry};
+use crate::plumbing::rp_room_policy::{validate_spatial_ui_target, ZoneContainmentPolicy};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -64,6 +65,7 @@ pub struct HarnessCounters {
 
 pub struct PlayerHarness {
     posture: RoleplayPosture,
+    zone_policy: ZoneContainmentPolicy,
     human_override_latched: bool,
     persona_registry: PersonaFactoryRegistry,
     personas: BTreeMap<String, AgentPersona>,
@@ -104,6 +106,7 @@ impl PlayerHarness {
         );
         Self {
             posture,
+            zone_policy: ZoneContainmentPolicy::RpRoomSlotOnly,
             human_override_latched: false,
             persona_registry: PersonaFactoryRegistry::with_builtin_heroes(),
             personas: BTreeMap::new(),
@@ -378,6 +381,14 @@ impl PlayerHarness {
         self.posture = posture;
     }
 
+    pub fn zone_policy(&self) -> ZoneContainmentPolicy {
+        self.zone_policy
+    }
+
+    pub fn set_zone_policy(&mut self, policy: ZoneContainmentPolicy) {
+        self.zone_policy = policy;
+    }
+
     pub fn is_human_override_latched(&self) -> bool {
         self.human_override_latched
     }
@@ -564,13 +575,14 @@ impl PlayerHarness {
                 )
             })
             .unwrap_or((180.0, 0.45));
-        let mut frame = self.reflex.decide_with_priors(
+        let mut frame = self.reflex.decide_in_zone(
             &effective_obs,
             &directive,
             self.posture,
             dt,
             personal_space_cm,
             wanderlust,
+            self.zone_policy,
         );
 
         let wal_seq = self.ledger.append_tick(&ReplayTickRecord {
@@ -677,6 +689,8 @@ impl PlayerHarness {
                 self.posture
             )));
         }
+        validate_spatial_ui_target(self.zone_policy, req.target_id.as_deref(), &req.goal)
+            .map_err(PlayerError::PostureDenied)?;
 
         self.micro.sync_hud(
             obs.viewport_width,

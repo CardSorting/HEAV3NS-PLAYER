@@ -11,5 +11,6 @@ pub mod micro_telemetry_sink;
 pub mod persona_context_pool;
 pub mod persona_silo_pool;
 pub mod phase_plan_store;
+pub mod server_rp_room_client;
 pub mod silo_dr_vault;
 pub mod world_chronicle_blackboard;
