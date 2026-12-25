@@ -20,7 +20,8 @@ Authoritative Diátaxis documentation hub for **HEAV3NS-PLAYER** — the peacefu
 | *What CLI commands, 34 HTTP routes, 17 MCP tools, and Stdio JSONL RPC ops exist?* | [KB-07: HTTP, CLI, MCP & Stdio API Reference](knowledgebase/07-http-cli-mcp-and-stdio-api-reference.md) |
 | *How do Auto-Rolling Narrative Phases, the 4-Scout Legion, Flight Suite & `MEOW-JOY` audit work?* | [KB-08: Auto-Rolling Phases, Observability & Verification](knowledgebase/08-auto-rolling-phases-observability-and-verification.md) · [ADR-0008](adr/ADR-0008-auto-rolling-narrative-phases-world-chronicle-and-arbiter-silo-dr.md) |
 | *Which doc must I update when modifying a `src/` or `bridge/` file?* | [Code-to-Doc Map](CODE_TO_DOC_MAP.md) |
-| *Something broke in a scene, Modal gateway, silo, WAL, or live browser bridge — how do I recover?* | [Operations Guide](OPERATIONS.md) · [Playbooks & Runbooks (`PB-001`–`PB-007`)](playbooks/README.md) |
+| *How do I restrict harnesses strictly to 4-slot RP rooms (no towns/sparring/PvP) and populate live `HEAV3NS-SERVER` rooms?* | [ADR-0009](adr/ADR-0009-rp-room-slot-only-containment-and-live-server-population.md) · [PB-008: Live RP Room Population Runbook](playbooks/PB-008-rp-room-slot-only-population-and-zone-containment-triage.md) · [KB-06](knowledgebase/06-safety-human-override-and-padded-room.md) |
+| *Something broke in a scene, Modal gateway, silo, WAL, or live browser bridge — how do I recover?* | [Operations Guide](OPERATIONS.md) · [Playbooks & Runbooks (`PB-001`–`PB-008`)](playbooks/README.md) |
 
 ---
 
@@ -39,6 +40,6 @@ Authoritative Diátaxis documentation hub for **HEAV3NS-PLAYER** — the peacefu
 | :--- | :--- | :--- |
 | **Zero-Jargon Pedagogy & Drills** | 5 real-world mental models, Mermaid flow visuals, 10-second code-placement tree & 5 runnable drills | [pedagogy/README.md](pedagogy/README.md) · [MAINTAINER_MENTAL_MODELS_AND_DRILLS.md](pedagogy/MAINTAINER_MENTAL_MODELS_AND_DRILLS.md) |
 | **Knowledgebase (`KB-01`–`KB-08`)** | Authoritative subsystem explanations, invariants, schemas, wire rules, and complete API matrices | [knowledgebase/README.md](knowledgebase/README.md) |
-| **ADRs (`ADR-0001`–`ADR-0008`)** | Durable architectural decisions, trade-offs, and verification proofs | [adr/README.md](adr/README.md) |
-| **Playbooks & Runbooks (`PB-001`–`PB-007`)** | Deterministic step-by-step incident triage, recovery, and cross-model experiment procedures | [playbooks/README.md](playbooks/README.md) |
+| **ADRs (`ADR-0001`–`ADR-0009`)** | Durable architectural decisions, trade-offs, and verification proofs (incl. `RpRoomSlotOnly`) | [adr/README.md](adr/README.md) |
+| **Playbooks & Runbooks (`PB-001`–`PB-008`)** | Deterministic step-by-step incident triage, recovery, live RP room population & experiment procedures | [playbooks/README.md](playbooks/README.md) |
 | **Governance & Operations** | Architectural laws, quickstart, operations manual, roadmap, and source-to-doc ownership | [CONSTITUTION.md](CONSTITUTION.md) · [GETTING_STARTED.md](GETTING_STARTED.md) · [OPERATIONS.md](OPERATIONS.md) · [CODE_TO_DOC_MAP.md](CODE_TO_DOC_MAP.md) · [ROADMAP.md](../ROADMAP.md) |

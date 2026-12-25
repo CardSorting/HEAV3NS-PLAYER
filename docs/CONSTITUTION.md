@@ -30,12 +30,13 @@ flowchart TD
 
 ---
 
-## 2. The Zero-Combat Peaceful Inhabitation Law
+## 2. The RP-Room-Slot-Only & Zero-Combat Peaceful Inhabitation Law
 
-`HEAV3NS-PLAYER` is exclusively a **peaceful Roleplay, Persona Inhabitation, Unique Chat & Emergent Behavior Observatory**:
-1. **Physics & Reflex Hard Strip:** `attack_z`, `attack_x`, `skill_slot`, and `awake` are unconditionally forced to `false`/`0` in both [`SocialReflexController`](../src/core/social_reflex.rs) and [`LivingWorldSandboxEnv::step_persona`](../src/infrastructure/living_world_env.rs).
-2. **Browser Bridge Hard Strip:** [`bridge/heav3ns-player-bridge.mjs`](../bridge/heav3ns-player-bridge.mjs) never dispatches combat keycodes (`KeyZ`, `KeyX`, `KeyA`, `KeyS`, `KeyD`, `KeyC`, `ControlLeft`).
-3. **0ms Human Override:** Any human key press, `#inp-chat` interaction, or `POST /v1/player/override` latch immediately yields agent movement and chat dispatch on the very next `60 Hz` tick.
+`HEAV3NS-PLAYER` is exclusively a **peaceful Roleplay, Persona Inhabitation, Unique Chat & Emergent Behavior Observatory**, and defaults to **`ZoneContainmentPolicy::RpRoomSlotOnly`** for initial tests:
+1. **RP-Room-Slot-Only Containment ([`rp_room_policy.rs`](../src/plumbing/rp_room_policy.rs)):** Harnesses may occupy **only** the 4 RP Room Cast Slots (`0..=3`) inside `mode == "roleplay_room"` Story Rooms. Towns (`/v1/presence/*`, `btn-world-map`, town walking, `travel_to_world`), sparring combat stages (`data-spar-launch`, `free_training`, `team_match`, `team_death_match`, `survival`), PvP arenas (`/v1/pvp/*`), and dungeons (`/api/dungeon/*`) are structurally blocked across reflex, Spatial UI, server client, and browser bridge layers.
+2. **Physics & Reflex Hard Strip:** `attack_z`, `attack_x`, `skill_slot`, and `awake` are unconditionally forced to `false`/`0` in both [`SocialReflexController`](../src/core/social_reflex.rs) and [`LivingWorldSandboxEnv::step_persona`](../src/infrastructure/living_world_env.rs).
+3. **Browser Bridge Hard Strip:** [`bridge/heav3ns-player-bridge.mjs`](../bridge/heav3ns-player-bridge.mjs) defaults to `rpRoomOnly = true` (zero town walking, zero `travelToWorld`, zero sparring launches) and never dispatches combat keycodes (`KeyZ`, `KeyX`, `KeyA`, `KeyS`, `KeyD`, `KeyC`, `ControlLeft`).
+4. **0ms Human Override:** Any human key press, `#inp-chat` interaction, or `POST /v1/player/override` latch immediately yields agent movement and chat dispatch on the very next `60 Hz` tick.
 
 ---
 

@@ -19,7 +19,7 @@ This guide walks through building, verifying, observing emergent multi-model sce
 ## 2. Quick Zero-Key Verification
 
 ```bash
-# 1. Run all 22 Rust tests across integration, Joyzoning, emergence, and cognitive silos
+# 1. Run all 24 Rust tests across integration, Joyzoning, emergence, RP-room containment, and cognitive silos
 cargo test -- --nocapture
 
 # 2. Verify live browser bridge JS syntax
@@ -63,6 +63,15 @@ cargo run --quiet -- scene \
 # Auto-roll all 4 Narrative Phases and inspect GLXB v2 shard archive + silo audit:
 cargo run --quiet -- phases --story tpl_velder_shadows --rounds 6
 cargo run --quiet -- audit --data-dir .heav3ns-player-data/phases-cli
+
+# Populate a live 4-slot RP Room on HEAV3NS-SERVER (strictly RpRoomSlotOnly — no towns, sparring stages, or PvP):
+cargo run -- populate-room \
+  --server-url http://127.0.0.1:8080 \
+  --story tpl_velder_shadows \
+  --cohort velder_mystery_salon \
+  --models claude-sonnet-4,gpt-4o \
+  --rounds 8 \
+  --transcript
 ```
 
 ---

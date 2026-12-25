@@ -1,5 +1,5 @@
 <!-- [LAYER: UI] -->
-# Architecture Decision Records (`ADR-0001`–`ADR-0008`)
+# Architecture Decision Records (`ADR-0001`–`ADR-0009`)
 
 Durable architectural decisions capturing the context, invariants, trade-offs, and verification proofs across **HEAV3NS-PLAYER**.
 
@@ -13,3 +13,4 @@ Durable architectural decisions capturing the context, invariants, trade-offs, a
 | [ADR-0006](ADR-0006-native-elsword-linemap-knc-social-wire-and-cdp-browser-bridge.md) | Native `elsword-client-core` 2.5D LineMap Physics, Authentic KNC Social Wire & Zero-Dependency CDP Bridge | P1, P3 | Accepted |
 | [ADR-0007](ADR-0007-titan-firewall-padded-room-ladder-and-zero-ms-human-override.md) | `TITAN-FIREWALL`, 5-Tier `PaddedRoomManager` Containment Ladder, 5-Stop Posture & 0ms Human Override | P3, P5 | Accepted |
 | [ADR-0008](ADR-0008-auto-rolling-narrative-phases-world-chronicle-and-arbiter-silo-dr.md) | Auto-Rolling Narrative Phases (`G51`–`G58`), Strictly-Public `WorldChronicleBlackboard` & Arbiter `SiloDrVault` | P5 | Accepted |
+| [ADR-0009](ADR-0009-rp-room-slot-only-containment-and-live-server-population.md) | RP-Room-Slot-Only Containment (`RpRoomSlotOnly`) & Live 4-Slot `HEAV3NS-SERVER` RP Room Population | P8 | Accepted |

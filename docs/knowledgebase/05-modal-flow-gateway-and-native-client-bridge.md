@@ -35,7 +35,15 @@
 
 ---
 
-## 3. Live Zero-Dependency Node CDP Browser Bridge (`bridge/`)
+## 3. Live `HEAV3NS-SERVER` 4-Slot RP Room Populator (`src/infrastructure/server_rp_room_client.rs`)
 
-- **[`bridge/client-telemetry-probe.js`](../../bridge/client-telemetry-probe.js):** Injected into the live `HEAV3NS-CLIENT` WebGL2 tab (`http://127.0.0.1:5178`), reading peaceful player pose, nearby inhabitants, `#chat-log` history, active HUD/modal bounds, and human keyboard/chat activity while rendering an unobtrusive Persona Cockpit HUD pill.
-- **[`bridge/heav3ns-player-bridge.mjs`](../../bridge/heav3ns-player-bridge.mjs):** Streams `5–60 Hz` peaceful ticks (`async_strategy: true` so Modal HTTPS RTT never stalls live walking!) plus `0–2 Hz` WebGL2 screenshots to `heav3ns-player serve`, dispatches chat/emotes/whispers/poses cleanly, and **never** dispatches combat keycodes.
+- **[`HeavensServerRpRoomClient`](../../src/infrastructure/server_rp_room_client.rs):** Populates live `mode == "roleplay_room"` Story Rooms on `HEAV3NS-SERVER` (slots `0..=3`, `RP_ROOM_MAX_SLOTS = 4`) so up to 4 heterogeneous-model personas appear directly inside `HEAV3NS-CLIENT`'s Story Rooms browser (`SparringRoomState.syncOnlineRpRooms()`).
+- **Hard Endpoint Allowlist (`validate_server_rp_endpoint`):** Permits ONLY `/v1/auth/*`, `/v1/login/register`, `/v1/sparring/rooms*` (`GET`, `POST`, `/:id`, `/:id/join`, `/:id/leave`, `/:id/chronicle`), and `/v1/events/stream?topic=sparring:*`. Structurally rejects `/v1/presence*` (towns), `/v1/chat*`, `/v1/pvp/*`, and `/api/dungeon/*`.
+- **Server-Side RP Guard:** `HEAV3NS-SERVER` rejects (`403 Forbidden`) any join carrying `rp_room_only: true` or `is_ai_harness: true` against combat sparring modes (`free_training`, `team_match`, `team_death_match`, `survival`), stamps `is_ai_harness` + `model_id` on `SparringSlotRecord`, and supports clean slot release via `POST /v1/sparring/rooms/:room_id/leave`.
+
+---
+
+## 4. Live Zero-Dependency Node CDP Browser Bridge (`bridge/`)
+
+- **[`bridge/client-telemetry-probe.js`](../../bridge/client-telemetry-probe.js):** Injected into the live `HEAV3NS-CLIENT` WebGL2 tab (`http://127.0.0.1:5178`), reading peaceful pose, nearby inhabitants, `#chat-log` history, active Roleplay Story Room, HUD/modal bounds, and human keyboard/chat activity while rendering an unobtrusive Persona Cockpit HUD pill. Defaults to `rpRoomOnly: true`, suppressing arrow-key town locomotion and `travelToWorld`.
+- **[`bridge/heav3ns-player-bridge.mjs`](../../bridge/heav3ns-player-bridge.mjs):** Streams `5–60 Hz` ticks (`async_strategy: true`) plus `0–2 Hz` WebGL2 screenshots to `heav3ns-player serve`, dispatches in-room chat/emotes/whispers cleanly, defaults to `rpRoomOnly = true` (opt out only with `--allow-town-walk`), and **never** dispatches combat keycodes.

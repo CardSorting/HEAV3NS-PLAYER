@@ -17,7 +17,7 @@
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg?style=flat-square&logo=rust)](https://www.rust-lang.org)
 [![Architecture](https://img.shields.io/badge/Joyzoning-5_Zone_%7C_0_Cycles_%7C_SOVEREIGN-blueviolet.svg?style=flat-square)](docs/CONSTITUTION.md)
 [![Storage](https://img.shields.io/badge/Disk_Format-0_Plain_.json_%7C_HPLR_%2B_GLXB_v2-cyan.svg?style=flat-square)](docs/knowledgebase/04-binary-wal-rewind-and-disaster-recovery.md)
-[![Tests](https://img.shields.io/badge/cargo_test-22%2F22_PASS-success.svg?style=flat-square)](#-empirical-verification--standards)
+[![Tests](https://img.shields.io/badge/cargo_test-24%2F24_PASS-success.svg?style=flat-square)](#-empirical-verification--standards)
 [![Flight](https://img.shields.io/badge/Flight_%26_Doctor-10%2F10_%26_6%2F6_PASS-brightgreen.svg?style=flat-square)](#-empirical-verification--standards)
 [![Panic-Free](https://img.shields.io/badge/src%2F_.unwrap()-0_Sites_%7C_forbid(unsafe)-blue.svg?style=flat-square)](docs/CONSTITUTION.md)
 [![MCP](https://img.shields.io/badge/Interfaces-34_HTTP_%7C_17_MCP_%7C_Stdio_%7C_CDP-teal.svg?style=flat-square)](docs/knowledgebase/07-http-cli-mcp-and-stdio-api-reference.md)
@@ -68,7 +68,7 @@
 | **2. Robotic Round-Robin & Generic Assistant Voice** | Rigid turn order (`turn % N`), identical spacing, and polite AI-assistant phrasing kill roleplay immersion | **Conversational Gravity + Pairwise Chemistry + Body Language**: `select_next_emergent_speaker`, `PairwiseBondSeed` hooks, topic callbacks, and per-hero `personal_space_cm` / `wanderlust` ([ADR-0002](docs/adr/ADR-0002-modular-persona-factories-pairwise-chemistry-and-conversational-gravity.md)) |
 | **3. Long-Session Amnesia & KV Cache Thrashing** | Truncating old turns erases character identity and invalidates Modal GPU FP8 KV prefixes every turn | **4-Breakpoint Hysteresis + Pyramid Compression + 8-Shard `GLXB` v2**: Pinned `CoreIdentity` & `secret_agenda`, batched pyramid stitching, per-persona `continuation_id` chains, and anchor-aware compressed archive recall ([KB-03](docs/knowledgebase/03-hermetic-cognitive-silos-and-glxb-memory.md)) |
 | **4. Future Memory Bleed After Rewind** | Rewinding a story scene leaves characters remembering events from the abandoned future timeline | **Atomic `RWND` World+Silo CAS Bundle**: `save_rewind_checkpoint` hashes both world state AND all character silos together; `restore_rewind_checkpoint` restores both atomically ([ADR-0004](docs/adr/ADR-0004-binary-only-hplr-wal-jsonb-persistence-and-branchable-rewind-cas.md)) |
-| **5. Prompt Injection & Accidental Combat** | Overheard hostile chat hijacks an NPC's persona, or stale inputs fire combat skills in a peaceful social town | **Zero-Combat Boundary + `TITAN-FIREWALL` + 5-Tier Padded Room**: Combat keys stripped at both reflex & physics layers; hostile inputs escalate `Nominal → Frozen` without poisoning clean silos ([ADR-0007](docs/adr/ADR-0007-titan-firewall-padded-room-ladder-and-zero-ms-human-override.md)) |
+| **5. Prompt Injection, Stray Town/Sparring Entry & Accidental Combat** | Overheard hostile chat hijacks an NPC's persona, or harnesses wander into public towns, combat sparring stages, or PvP queues during initial tests | **Default `RpRoomSlotOnly` Containment + Zero-Combat + `TITAN-FIREWALL` + 5-Tier Padded Room**: Harnesses are restricted strictly to 4 RP Room cast slots (`0..=3`, `mode == "roleplay_room"`) blocking towns, sparring stages, PvP & dungeons; hostile inputs escalate `Nominal → Frozen` ([ADR-0007](docs/adr/ADR-0007-titan-firewall-padded-room-ladder-and-zero-ms-human-override.md), [ADR-0009](docs/adr/ADR-0009-rp-room-slot-only-containment-and-live-server-population.md)) |
 | **6. Fighting the Human Player & Torn `.json` Files** | Agent movement fights keyboard input; power loss corrupts plain `.json` logs | **0ms Human Override + Binary-Only Storage**: Instant yield on any human input; `HPLR\x01` CRC32 WAL + binary `.jsonb` (`0` plain `.json` files on disk) ([ADR-0004](docs/adr/ADR-0004-binary-only-hplr-wal-jsonb-persistence-and-branchable-rewind-cas.md)) |
 
 > [!TIP]
@@ -189,6 +189,7 @@ Requires **Rust stable (`1.80+`)** (and Node.js `20+` only for the optional live
 | **3. Model-Mirror Experiment** | Identical Aisha & Raven DNA running on two different LLMs side-by-side | `cargo run -- scene --story tpl_hamel_fountain --cohort model_mirror_experiment --models claude-sonnet-4 --rounds 8 --transcript` |
 | **4. Auto-Rolling Phases & Audit** | Stepping a 4-phase story arc with `GLXB` v2 pinning & zero-JSON proof | `cargo run -- phases --story tpl_velder_shadows --rounds 6 && cargo run -- audit --data-dir .heav3ns-player-data/phases-cli` |
 | **5. Modal Control Plane + Bridge** | Live 3D `HEAV3NS-CLIENT` inhabitation backed by Modal `HEAV3NS-FLOW` | `cargo run -- serve --addr 127.0.0.1:8095 --posture roleplay_active --warmup-modal` |
+| **6. Populate Live 4-Slot RP Room** | Seat up to 4 AI personas strictly into `HEAV3NS-SERVER` RP room slots (`0..=3`, no towns/sparring/PvP) | `cargo run -- populate-room --server-url http://127.0.0.1:8080 --story tpl_velder_shadows --cohort velder_mystery_salon --transcript` |
 
 ### Connecting Modal `HEAV3NS-FLOW` (`meta-models/Muse-Glimmer-1.5-30B-NVFP4`)
 
@@ -246,6 +247,7 @@ Deep dive: [KB-04: Binary WAL, Rewind & Disaster Recovery](docs/knowledgebase/04
 
 ## 🛡️ Peaceful Boundary, 0ms Human Override & Padded Room Ladder
 
+- **Default `RpRoomSlotOnly` Initial-Test Containment ([ADR-0009](docs/adr/ADR-0009-rp-room-slot-only-containment-and-live-server-population.md)):** Harnesses default to `ZoneContainmentPolicy::RpRoomSlotOnly`, restricting occupancy exclusively to the **4 RP Room Cast Slots (`0..=3`, `mode == "roleplay_room"`)** and hard-blocking towns (`/v1/presence/*`, `btn-world-map`, town walking), sparring combat stages (`data-spar-launch`, `free_training`/`team_match`/`survival`), PvP (`/v1/pvp/*`), and dungeons (`/api/dungeon/*`).
 - **Strictly Peaceful Inhabitation:** Combat actions (`attack_z`, `attack_x`, `skill_slot`, `awake`) are structurally impossible across both Rust and Node bridge layers.
 - **5-Stop `RoleplayPosture` Dial:** `observe_only` → `whisper_draft` → `emote_and_wander` → `roleplay_active` → `world_autonomous`.
 - **0ms Human Override:** Any human key press, `#inp-chat` interaction, or `POST /v1/player/override` immediately halts agent movement and speech on the very next `60 Hz` tick.
@@ -285,8 +287,8 @@ Complete reference: [KB-07: HTTP, CLI, MCP & Stdio API Reference](docs/knowledge
 | **Docs Portal & Governance** | Diátaxis hub, architectural laws, onboarding, ops & source-to-doc ownership | [docs/README.md](docs/README.md) · [CONSTITUTION.md](docs/CONSTITUTION.md) · [GETTING_STARTED.md](docs/GETTING_STARTED.md) · [OPERATIONS.md](docs/OPERATIONS.md) · [CODE_TO_DOC_MAP.md](docs/CODE_TO_DOC_MAP.md) |
 | **Zero-Jargon Pedagogy & Drills** | 5 plain-English mental models, code-placement tree & 5 runnable 2-minute drills | [docs/pedagogy/README.md](docs/pedagogy/README.md) · [MAINTAINER_MENTAL_MODELS_AND_DRILLS.md](docs/pedagogy/MAINTAINER_MENTAL_MODELS_AND_DRILLS.md) |
 | **Knowledgebase (`KB-01`–`KB-08`)** | Authoritative deep-dives across architecture, personas, silos, binary storage, Modal/KNC bridge, safety, APIs & phases | [docs/knowledgebase/README.md](docs/knowledgebase/README.md) |
-| **ADRs (`ADR-0001`–`ADR-0008`)** | Durable architectural decisions, trade-offs & verification proofs | [docs/adr/README.md](docs/adr/README.md) |
-| **Playbooks & Runbooks (`PB-001`–`PB-007`)** | Deterministic step-by-step triage, recovery & experiment runbooks | [docs/playbooks/README.md](docs/playbooks/README.md) |
+| **ADRs (`ADR-0001`–`ADR-0009`)** | Durable architectural decisions, trade-offs & verification proofs (incl. `RpRoomSlotOnly`) | [docs/adr/README.md](docs/adr/README.md) |
+| **Playbooks & Runbooks (`PB-001`–`PB-008`)** | Deterministic step-by-step triage, recovery, live RP room population & experiment runbooks | [docs/playbooks/README.md](docs/playbooks/README.md) |
 | **Roadmap & Milestone Ledger** | Phase-by-phase delivery ledger and future observatory milestones | [ROADMAP.md](ROADMAP.md) |
 
 ---
@@ -295,7 +297,7 @@ Complete reference: [KB-07: HTTP, CLI, MCP & Stdio API Reference](docs/knowledge
 
 | Verification Gate | Command | Measured Result |
 | :--- | :--- | :--- |
-| **Rust Integration & Invariant Suite** | `cargo test -- --nocapture` | **`22/22 PASS`** (`0` compiler warnings, `0` `.unwrap()` in `src/`) |
+| **Rust Integration & Invariant Suite** | `cargo test -- --nocapture` | **`24/24 PASS`** (`0` compiler warnings, `0` `.unwrap()` in `src/`) |
 | **Preflight Doctor (`PD-01`..`PD-06`)** | `cargo run --quiet -- doctor` | **`6/6 PASS`** (LineMap, Micro, Flow, Binary WAL, 8-Hero Catalog, KNC Wire) |
 | **Roleplay & Emergence Flight Suite** | `cargo run --quiet -- flight` | **`10/10 PASS`** (`RP-01`..`RP-10`, zero API keys) |
 | **Binary Storage & Zero-JSON Audit** | `cargo run --quiet -- audit --data-dir .heav3ns-player-data/phases-cli` | **`plain_json_files=0`**, `dropped_tail_bytes=0`, `clean=true` |

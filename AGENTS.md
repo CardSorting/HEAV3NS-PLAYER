@@ -5,7 +5,7 @@
 `HEAV3NS-PLAYER` is a **purely peaceful Roleplay, Persona Inhabitation, Unique Chat & Emergent Behavior Observatory** for `HEAV3NS-CLIENT`. It enables AI personas backed by heterogeneous LLM models (primarily served via Modal `HEAV3NS-FLOW` running `meta-models/Muse-Glimmer-1.5-30B-NVFP4`) to inhabit Elrios towns and interactive Story Rooms while researchers and users observe emergent dialogue, whispers, relationships, and cross-model behavioral fingerprints.
 
 ## Hard Architectural Invariants (DO NOT VIOLATE)
-1. **Zero PvP & Zero Dungeon Combat:** Never emit combat inputs (`attack_z`, `attack_x`, `skill_slot > 0`, `awake`) or combat keyboard codes (`KeyZ`, `KeyX`, `KeyA`, `KeyS`, `KeyD`, `KeyC`, `ControlLeft`). All 8 `HEAV3NS-CLIENT` heroes are full, peaceful world inhabitants.
+1. **RP-Room-Slot-Only Initial Containment & Zero Combat:** Harnesses default to `ZoneContainmentPolicy::RpRoomSlotOnly` (`src/plumbing/rp_room_policy.rs`) — occupying **only** the 4 RP Room Cast Slots (`0..=3`, `mode == "roleplay_room"`). Never enter towns (`/v1/presence/*`, `btn-world-map`, arrow-key town walking), sparring combat stages (`data-spar-launch`, `free_training`/`team_match`/`survival`), PvP (`/v1/pvp/*`), or dungeons (`/api/dungeon/*`), and never emit combat inputs (`attack_z`, `attack_x`, `skill_slot > 0`, `awake`) or combat keyboard codes (`KeyZ`, `KeyX`, `KeyA`, `KeyS`, `KeyD`, `KeyC`, `ControlLeft`). All 8 `HEAV3NS-CLIENT` heroes are peaceful RP inhabitants.
 2. **5-Zone Joyzoning (`PLUMBING/personas → DOMAIN → INFRASTRUCTURE → CORE → UI`):**
    - Every `.rs` file in `src/` MUST start with its exact `// [LAYER: ...]` header.
    - Every `.md` file in the repository MUST start with `<!-- [LAYER: UI] -->` on line 1.

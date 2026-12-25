@@ -31,7 +31,7 @@ Implemented in [`narrative_phase_engine.rs`](../../src/core/narrative_phase_engi
 
 | Suite | Scope | Exact Command | Current Gate |
 | :--- | :--- | :--- | :---: |
-| **Rust Unit & Integration Tests** | 4 test binaries (`integration_harness`, `joyzoning_and_invariants`, `roleplay_emergence`, `silo_and_memory`) | `cargo test -- --nocapture` | **22/22 PASS** |
+| **Rust Unit & Integration Tests** | 4 test binaries (`integration_harness`, `joyzoning_and_invariants`, `roleplay_emergence`, `silo_and_memory`) | `cargo test -- --nocapture` | **24/24 PASS** |
 | **Preflight Doctor (`PD-01`..`PD-06`)** | LineMap core, Micro substrate, Flow gateway, Binary WAL & 0 `.json`, 8-hero catalog, KNC wire | `cargo run --quiet -- doctor` | **6/6 PASS** |
 | **Flight Suite (`RP-01`..`RP-10`)** | Multi-model scene, 8 heroes zero-combat, 0ms override, Rewind CAS, Legion/Silos, WAL/RLVR, Pencil, CUA batch, Story catalog, 15-world Atlas | `cargo run --quiet -- flight` | **10/10 PASS** |
 | **Node Bridge Syntax Check** | Live CDP bridge + DOM/WebGL2 probe | `node --check bridge/heav3ns-player-bridge.mjs && node --check bridge/client-telemetry-probe.js` | **PASS** |

@@ -12,6 +12,7 @@ Complete operational surface for **HEAV3NS-PLAYER** across its CLI binary, 34-ro
 | `heav3ns-player doctor` | Runs `PD-01..PD-06` preflight checks (`--data-dir`, `--modal-url`) |
 | `heav3ns-player flight` | Runs `RP-01..RP-10` deterministic offline flight suite (`--data-dir`, `--modal-url`) |
 | `heav3ns-player scene` (alias `demo`) | Runs multi-persona emergent scene (`--story`, `--cohort`, `--personas`, `--models`, `--rounds`, `--posture`, `--say`, `--transcript`) |
+| `heav3ns-player populate-room` | Populates up to 4 live RP Room cast slots (`0..=3`, `RpRoomSlotOnly`) on `HEAV3NS-SERVER` (`--server-url`, `--room-id`, `--story`, `--cohort`, `--models`, `--rounds`, `--leave-on-exit`, `--transcript`) |
 | `heav3ns-player personas` | Prints JSON descriptors of all 8 hero factories, 4 cohort presets & blueprints |
 | `heav3ns-player stories` | Prints all 8 interactive `HEAV3NS-CLIENT` Story Templates |
 | `heav3ns-player silos` | Runs a multi-persona Velder scene and prints full cryptographic `SiloIsolationAuditReport` |
@@ -74,4 +75,4 @@ Protocol: `2024-11-05` (`initialize`, `ping`, `tools/list`, `tools/call`):
 ## 4. Stdio JSONL RPC (`src/ui/stdio_worker.rs`) & Node CDP Bridge (`bridge/`)
 
 - **Stdio JSONL Ops (`{"op": "..."}`):** `ping`, `state`, `set_posture`, `set_override`, `tick`, `spatial_ui`, `rewind`.
-- **Node CDP Bridge Flags (`bridge/heav3ns-player-bridge.mjs`):** `--cdp-port` (`9222`), `--player-url` (`http://127.0.0.1:8095`), `--persona` (`aisha`), `--model` (`meta-models/Muse-Glimmer-1.5-30B-NVFP4`), `--target-match` (`5178`), `--hz` (`20`), `--vision-hz` (`0.5`), `--vision-width` (`512`), `--hud`, `--dry-run`.
+- **Node CDP Bridge Flags (`bridge/heav3ns-player-bridge.mjs`):** `--cdp-port` (`9222`), `--player-url` (`http://127.0.0.1:8095`), `--persona` (`aisha`), `--model` (`meta-models/Muse-Glimmer-1.5-30B-NVFP4`), `--target-match` (`5178`), `--hz` (`20`), `--vision-hz` (`0.5`), `--vision-width` (`512`), `--hud`, `--dry-run`, `--allow-town-walk` *(omitting `--allow-town-walk` keeps `rpRoomOnly = true` locked by default)*.

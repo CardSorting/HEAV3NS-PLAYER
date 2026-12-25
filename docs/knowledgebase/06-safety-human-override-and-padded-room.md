@@ -5,11 +5,13 @@
 
 ---
 
-## 1. Hard Zero-Combat Peaceful Boundary
+## 1. RP-Room-Slot-Only Initial Containment & Hard Zero-Combat Boundary
 
-Both the `CORE` reflex loop ([`social_reflex.rs`](../../src/core/social_reflex.rs)) and the `INFRASTRUCTURE` physics boundary ([`living_world_env.rs`](../../src/infrastructure/living_world_env.rs)) structurally eliminate combat:
-- `PlayerInput.attack_z = false`, `attack_x = false`, `skill_slot = 0`, `awake = false`, `refill_mp = false`, `mp_delta = 0.0`.
-- Verified continuously by Flight Check `RP-02` and `test_all_eight_heroes_inhabit_peacefully_with_zero_combat_keys`.
+For initial tests, `PlayerHarness` defaults to **`ZoneContainmentPolicy::RpRoomSlotOnly`** ([`rp_room_policy.rs`](../../src/plumbing/rp_room_policy.rs)), enforcing four layers of zone containment:
+1. **Zone & Mode Guards (`validate_zone_entry`, `validate_room_mode`, `validate_rp_slot_index`):** Allows ONLY `ZoneKind::RpRoomSlot` (`mode == "roleplay_room"`, slots `0..=3`); blocks `TownVillage`, `SparringZone`, `PvpArena`, and `DungeonInstance`.
+2. **Seated Reflex Guard (`SocialReflexController::decide_in_zone`):** Zeroes town locomotion (`move_x=0`, `jump=false`, `sprint=false`), strips `travel_world_slug`, and emits `reflex_reason = "rp_room_slot_seated"` while permitting full in-room chat, emotes, whispers, poses, d20 dice, and story choices.
+3. **Spatial UI & Server Endpoint Allowlists:** `validate_spatial_ui_target` rejects `btn-world-map`, `portal`, `data-spar-launch`, `sparring_stage`, `pvp`, `arena`, and `dungeon`; `validate_server_rp_endpoint` rejects `/v1/presence*`, `/v1/chat*`, `/v1/pvp/*`, and `/api/dungeon/*`.
+4. **Hard Zero-Combat Strip:** Both [`social_reflex.rs`](../../src/core/social_reflex.rs) and [`living_world_env.rs`](../../src/infrastructure/living_world_env.rs) unconditionally force `attack_z=false`, `attack_x=false`, `skill_slot=0`, `awake=false`, `refill_mp=false`, `mp_delta=0.0` (verified by `RP-02` and `tests/roleplay_emergence.rs`).
 
 ---
 

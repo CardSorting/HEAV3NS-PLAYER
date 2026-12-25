@@ -68,6 +68,7 @@ Operators can throttle or pause live inhabitation at any time without restarting
 | `HEAV3NS_FLOW_API_KEY` (alias: `MODAL_FLOW_API_KEY`) | Unset | Optional `Authorization: Bearer <key>` header |
 | `MODAL_PROXY_KEY` / `MODAL_PROXY_SECRET` | Unset | Optional `Modal-Key` & `Modal-Secret` proxy auth headers |
 | `HEAV3NS_FLOW_BIN` | `/Users/bozoegg/Desktop/HEAV3NS-FLOW/target/debug/heav3ns-flow` | Local binary path used when launching `serve --spawn-flow` |
+| `HEAV3NS_SERVER_URL` | `http://127.0.0.1:8080` | Target `HEAV3NS-SERVER` base URL for `populate-room` (`HeavensServerRpRoomClient`, strictly restricted to RP room endpoints) |
 
 ---
 
@@ -92,4 +93,4 @@ Operators can throttle or pause live inhabitation at any time without restarting
 
 ## 6. Incident Recovery Playbooks
 
-For deterministic triage, quarantine release, DR restoration, and experiment recipes (`PB-001`–`PB-007`), see the [Playbooks Index](playbooks/README.md).
+For deterministic triage, quarantine release, DR restoration, live RP room population, and experiment recipes (`PB-001`–`PB-008`), see the [Playbooks Index](playbooks/README.md).
