@@ -1,3 +1,4 @@
+<!-- [LAYER: UI] -->
 # AGENTS.md — Operational Playbook for `HEAV3NS-PLAYER`
 
 ## Mission
@@ -5,17 +6,21 @@
 
 ## Hard Architectural Invariants (DO NOT VIOLATE)
 1. **Zero PvP & Zero Dungeon Combat:** Never emit combat inputs (`attack_z`, `attack_x`, `skill_slot > 0`, `awake`) or combat keyboard codes (`KeyZ`, `KeyX`, `KeyA`, `KeyS`, `KeyD`, `KeyC`, `ControlLeft`). All 8 `HEAV3NS-CLIENT` heroes are full, peaceful world inhabitants.
-2. **5-Zone Joyzoning (`PLUMBING → DOMAIN → INFRASTRUCTURE → CORE → UI`):**
+2. **5-Zone Joyzoning (`PLUMBING/personas → DOMAIN → INFRASTRUCTURE → CORE → UI`):**
    - Every `.rs` file in `src/` MUST start with its exact `// [LAYER: ...]` header.
-   - Zero backward or cross-zone imports (`PLUMBING` and `DOMAIN` have 0% I/O; `CORE` depends only on `DOMAIN` and `PLUMBING`).
-   - Verified by `tests/joyzoning_and_invariants.rs` and `heav3ns-flow joy check`.
-3. **Zero Panic Policy:** `#![forbid(unsafe_code)]`, zero `.unwrap()` and zero `.expect()` anywhere inside `src/`.
-4. **Binary-Only Durable Storage:** All durable replay/emergence logs use CRC32-sealed `HPLR\x01` binary WAL frames with 4-case crash recovery and `0` plain `.json` files in runtime data directories.
-5. **Exact `HEAV3NS-FLOW` Wire Rules:**
+   - Every `.md` file in the repository MUST start with `<!-- [LAYER: UI] -->` on line 1.
+   - Zero backward or cross-zone imports (`PLUMBING`, `personas`, `DOMAIN`, and `CORE` have `0%` I/O).
+   - Keep every `.rs` source module `<= 800` lines (`0 SPI-203` Fat Modules) and `0` import cycles (`SPI-201`).
+   - Verified by [`tests/joyzoning_and_invariants.rs`](tests/joyzoning_and_invariants.rs), `heav3ns-flow joy check`, and `heav3ns-flow joy docs-check`.
+3. **Zero Panic & Memory-Safety Policy:** `#![forbid(unsafe_code)]`, zero `.unwrap()` and zero `.expect()` anywhere inside `src/`.
+4. **Hermetic Per-Character Epistemic Isolation:** Whispers enter ONLY sender and recipient silos; `InnerMonologue` never leaves its owner silo; `WorldChronicleBlackboard` accepts strictly-public events only.
+5. **Binary-Only Durable Storage:** All durable replay, silo, `GLXB` v2 shard, chronicle, phase plan, and DR artifacts use CRC32-sealed `HPLR\x01` binary WAL frames or binary `.jsonb` with `0` plain `.json` files in runtime data directories.
+6. **Exact `HEAV3NS-FLOW` Wire Rules:**
    - `kv_write_policy` MUST be `"default"`, `"gpu_only"`, or `"no_store"` (never `"auto"`).
    - `continuation_id` / `parent_continuation_id` MUST be `1..=128` ASCII `[A-Za-z0-9_-]` (never include `:`).
-   - Do NOT path-link `heav3ns-flow` in `Cargo.toml` (its manifest points to an absent sibling `../HEAV3NS-CACHE`); always communicate with `HEAV3NS-FLOW` over HTTP/SSE.
-6. **0ms Human Override:** Any human key press, chat input, or explicit override latch MUST immediately silence agent movement and chat dispatch on the very next tick.
+   - Do NOT path-link `heav3ns-flow` in `Cargo.toml` (its manifest references an external sibling `../HEAV3NS-CACHE`); always communicate with `HEAV3NS-FLOW` over HTTP/SSE.
+7. **0ms Human Override:** Any human key press, chat input, or explicit override latch MUST immediately silence agent movement and chat dispatch on the very next tick.
+8. **Code-to-Doc Synchrony:** Whenever modifying code under `src/`, `bridge/`, or `tests/`, update the paired Knowledgebase, ADR, and Playbook listed in [`docs/CODE_TO_DOC_MAP.md`](docs/CODE_TO_DOC_MAP.md).
 
 ## Verification Gates
 Before marking any change complete, verify all gates pass cleanly:
@@ -27,4 +32,5 @@ cargo run --quiet -- flight
 cargo run --quiet -- knc-check
 cargo run --quiet -- audit --data-dir .heav3ns-player-data/flight
 "/Users/bozoegg/Desktop/HEAV3NS-FLOW/target/debug/heav3ns-flow" joy check /Users/bozoegg/Desktop/HEAV3NS-PLAYER --rot --theme zenith
+"/Users/bozoegg/Desktop/HEAV3NS-FLOW/target/debug/heav3ns-flow" joy docs-check /Users/bozoegg/Desktop/HEAV3NS-PLAYER
 ```
