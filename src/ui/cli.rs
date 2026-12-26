@@ -12,6 +12,7 @@ use crate::domain::native_types::RoleplayPencilDraft;
 use crate::personas::factory::{CohortFactory, PersonaFactoryRegistry};
 use crate::plumbing::roleplay_catalog::builtin_story_templates;
 use crate::plumbing::world_atlas::plan_world_route;
+use crate::ui::cli_format::{print_persona_dossier, print_readable_scene_transcript};
 use crate::ui::http_api::{build_router, ApiState};
 use crate::ui::mcp_server::run_mcp_stdio_server;
 use crate::ui::stdio_worker::run_stdio_worker;
@@ -399,6 +400,44 @@ pub async fn run_cli(args: Vec<String>) -> Result<i32, PlayerError> {
                 1
             })
         }
+        "dossier" => {
+            let target_hero = flag_value(&args, "--persona")
+                .or_else(|| flag_value(&args, "--hero"))
+                .unwrap_or_else(|| "aisha".to_string());
+            let story = flag_value(&args, "--story")
+                .unwrap_or_else(|| "tpl_velder_shadows".to_string());
+            let rounds: u32 = flag_value(&args, "--rounds")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(8);
+            let data_dir = flag_value(&args, "--data-dir")
+                .unwrap_or_else(|| ".heav3ns-player-data/dossier-cli".to_string());
+            let flow_cfg = build_flow_cfg(&args);
+            let default_model = flow_cfg.model.clone();
+            let mut stack =
+                build_harness_stack(&data_dir, RoleplayPosture::RoleplayActive, flow_cfg)?;
+            let mut world = build_living_world("cli-dossier", &story)?;
+            let cast = spawn_cohort_preset(
+                &mut world,
+                "velder_mystery_salon",
+                &default_model,
+                &["claude-sonnet-4".to_string(), "gpt-4o".to_string()],
+            )?;
+            let _ = stack
+                .harness
+                .run_social_scene(&mut world, rounds, 4, 1.0 / 60.0)
+                .await?;
+            let chosen = cast
+                .iter()
+                .find(|p| {
+                    p.hero_id.eq_ignore_ascii_case(&target_hero)
+                        || p.persona_id.eq_ignore_ascii_case(&target_hero)
+                        || p.display_name.eq_ignore_ascii_case(&target_hero)
+                })
+                .unwrap_or(&cast[0]);
+            let (summary, memories) = stack.harness.inspect_character_silo(&chosen.persona_id)?;
+            print_persona_dossier(chosen, &summary, &memories);
+            Ok(0)
+        }
         "phases" => {
             let story = flag_value(&args, "--story")
                 .unwrap_or_else(|| "tpl_velder_shadows".to_string());
@@ -678,65 +717,6 @@ async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-fn print_readable_scene_transcript(summary: &crate::domain::replay_types::SocialSceneSummary) {
-    let e = &summary.emergence;
-    println!(
-        "=== HEAV3NS-PLAYER EMERGENT SCENE TRANSCRIPT ===\nStory : {} ({}, mood={})\nStats : ticks={} turns={} msgs={} (public={} whispers={} emotes={} dice={} choices={}) emergence_index={:.2}\n",
-        e.story_title,
-        e.world_key,
-        e.room_mood,
-        summary.total_ticks,
-        summary.persona_turns_executed,
-        e.total_messages,
-        e.public_messages,
-        e.whispers_sent,
-        e.emotes_performed,
-        e.dice_rolls,
-        e.story_choices_made,
-        e.emergence_index
-    );
-    for m in &e.transcript {
-        let ch = match &m.recipient_name {
-            Some(r) => format!("WHISPER->{r}"),
-            None => format!("{:?}", m.channel),
-        };
-        println!(
-            "  [t{:03}] {} ({} · {}) [{}]: {}",
-            m.tick, m.speaker_name, m.speaker_model, m.emotion, ch, m.text
-        );
-    }
-    if !e.relationships.is_empty() {
-        println!("\n--- Emergent Relationships ---");
-        for r in &e.relationships {
-            println!(
-                "  {} -> {} [{}] (affinity={:+.2}, trust={:.2}, turns={})",
-                r.from_persona, r.to_persona, r.relationship_label, r.affinity, r.trust, r.interactions
-            );
-        }
-    }
-    if !e.model_fingerprints.is_empty() {
-        println!("\n--- Cross-Model Behavioral Fingerprints ---");
-        for fp in e.model_fingerprints.values() {
-            println!(
-                "  {} | turns={} novelty={:.2} vocab={:.2} reciprocity={:.2} whisper/pub={:.2} emotions={}",
-                fp.model_id,
-                fp.total_turns,
-                fp.avg_novelty_score,
-                fp.vocabulary_richness,
-                fp.social_reciprocity_score,
-                fp.whisper_to_public_ratio,
-                fp.unique_emotions.len()
-            );
-        }
-    }
-    if !e.model_divergence_notes.is_empty() {
-        println!("\n--- Cross-Model Divergence Insights ---");
-        for note in &e.model_divergence_notes {
-            println!("  * {note}");
-        }
-    }
-}
-
 fn print_help() {
     println!(
         "HEAV3NS-PLAYER v{} — Emergent Roleplay, Persona & Living World Inhabitation Harness for HEAV3NS-CLIENT\n\
@@ -747,6 +727,7 @@ fn print_help() {
            heav3ns-player flight [--data-dir <path>] [--modal-url <url>]\n\
            heav3ns-player scene [--story tpl_courtyard_tea] [--cohort velder_mystery_salon|model_mirror_experiment|hearthfire_storytellers|all_eight_festival] [--personas aisha,raven,eve] [--models m1,m2,m3] [--rounds 6] [--say \"...\"] [--transcript]\n\
            heav3ns-player populate-room [--server-url http://127.0.0.1:8080] [--room-id <id>] [--story tpl_velder_shadows] [--cohort velder_mystery_salon] [--models m1,m2] [--rounds 6] [--leave-on-exit] [--transcript]\n\
+           heav3ns-player dossier [--persona aisha|raven|eve|elesis] [--story tpl_velder_shadows] [--rounds 8]\n\
            heav3ns-player personas | stories | silos | phases [--story tpl_velder_shadows] [--rounds 6]\n\
            heav3ns-player preview [--hero aisha] [--world ruben_village] [--say \"...\"] [--pose stargaze]\n\
            heav3ns-player legion [--hero aisha] [--story tpl_velder_shadows]\n\

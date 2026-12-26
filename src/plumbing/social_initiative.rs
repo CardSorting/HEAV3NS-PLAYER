@@ -96,9 +96,11 @@ pub fn score_conversational_initiative(
     (score + silence_bonus - penalty).clamp(0.02, 2.0)
 }
 
-/// Selects the highest-initiative next speaker index among `candidates`.
-pub fn select_next_emergent_speaker(
+/// Selects the highest-initiative next speaker index among `candidates`, incorporating optional
+/// per-candidate `(has_open_thread_with_last_speaker, social_energy)` boosts for long-lived pacing.
+pub fn select_next_emergent_speaker_with_threads(
     candidates: &[InitiativeCandidate<'_>],
+    thread_and_energy: &[(bool, f32)],
     cue: &LastUtteranceCue<'_>,
     round_index: u32,
 ) -> usize {
@@ -108,13 +110,30 @@ pub fn select_next_emergent_speaker(
     let mut best_idx = 0usize;
     let mut best_score = f32::NEG_INFINITY;
     for (idx, cand) in candidates.iter().enumerate() {
-        let s = score_conversational_initiative(cand, cue, round_index);
-        if s > best_score {
-            best_score = s;
+        let base = score_conversational_initiative(cand, cue, round_index);
+        let (has_thread, energy) = thread_and_energy.get(idx).copied().unwrap_or((false, 0.85));
+        let thread_boost = if has_thread && !cand.spoke_last_turn {
+            0.28
+        } else {
+            0.0
+        };
+        let energy_scale = 0.78 + energy.clamp(0.15, 1.0) * 0.22;
+        let final_score = (base + thread_boost) * energy_scale;
+        if final_score > best_score {
+            best_score = final_score;
             best_idx = idx;
         }
     }
     best_idx
+}
+
+/// Selects the highest-initiative next speaker index among `candidates`.
+pub fn select_next_emergent_speaker(
+    candidates: &[InitiativeCandidate<'_>],
+    cue: &LastUtteranceCue<'_>,
+    round_index: u32,
+) -> usize {
+    select_next_emergent_speaker_with_threads(candidates, &[], cue, round_index)
 }
 
 /// Extracts the most expressive content keyword from an utterance so the next persona can

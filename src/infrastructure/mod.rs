@@ -13,4 +13,5 @@ pub mod persona_silo_pool;
 pub mod phase_plan_store;
 pub mod server_rp_room_client;
 pub mod silo_dr_vault;
+pub mod silo_pool_support;
 pub mod world_chronicle_blackboard;

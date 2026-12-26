@@ -7,6 +7,14 @@ use crate::domain::silo_types::{
     CharacterMemoryLane, CharacterMemoryRecord, CharacterMemoryTier, PersonaContextPoolSummary,
     PersonaIsolationTier, PersonaSiloSummary, SiloConsolidationReport,
 };
+pub(crate) use crate::infrastructure::silo_pool_support::{
+    build_persona_soul_profile, from_micro_tier, map_to_tenant_lane, model_context_budget_for,
+    to_micro_tier,
+};
+use crate::plumbing::affect_and_rhythm::{
+    detect_open_thread, should_resolve_thread, synthesize_stanford_reflection, AffectiveState,
+    ConversationalThread,
+};
 use crate::plumbing::context_hysteresis::TacticalContextHysteresis;
 use crate::plumbing::crc32::now_ms;
 use crate::plumbing::silo_memory_math::{
@@ -14,9 +22,8 @@ use crate::plumbing::silo_memory_math::{
     score_subjective_relevance, seal_character_silo_envelope, verify_character_silo_chain,
     SILO_GENESIS_HASH,
 };
-use heav3ns_micro::domain::compaction::{ContextBudgetInfo, CONTEXT_CHECKPOINT_PREFIX};
-use heav3ns_micro::domain::types::sandbox_container_types::IsolationTier;
-use heav3ns_micro::plumbing::tenant_stream_seal::{TenantStreamEnvelope, TenantStreamLane};
+use heav3ns_micro::domain::compaction::CONTEXT_CHECKPOINT_PREFIX;
+use heav3ns_micro::plumbing::tenant_stream_seal::TenantStreamEnvelope;
 use heav3ns_micro::session::{ArenaAllocator, MemoryEntry, MemoryStore};
 use heav3ns_micro::tools::{SoulProfile, ToolLoopBreaker};
 use serde::{Deserialize, Serialize};
@@ -25,92 +32,6 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(crate) const MAX_ACTIVE_SILOS: usize = 32;
 pub(crate) const MAX_CHAIN_ENVELOPES_PER_LANE: usize = 256;
-
-/// Resolves the model-calibrated context window for a persona's assigned LLM via `HEAV3NS-MICRO`.
-pub(crate) fn model_context_budget_for(model_id: &str) -> ContextBudgetInfo {
-    let lower = model_id.to_ascii_lowercase();
-    let provider = if lower.contains("claude") {
-        "anthropic"
-    } else if lower.contains("gpt") || lower.contains("o1") || lower.contains("o3") {
-        "openai"
-    } else if lower.contains("gemini") {
-        "gemini"
-    } else {
-        "local"
-    };
-    ContextBudgetInfo::calculate_for_model(provider, model_id, 128_000, 1_024, Some("medium"), None, false)
-}
-
-pub(crate) fn map_to_tenant_lane(lane: CharacterMemoryLane) -> TenantStreamLane {
-    match lane {
-        CharacterMemoryLane::PublicWitnessed => TenantStreamLane::Interactive,
-        CharacterMemoryLane::PrivateWhisper => TenantStreamLane::GuiJob,
-        CharacterMemoryLane::InnerMonologue | CharacterMemoryLane::EpisodicVault => {
-            TenantStreamLane::HeadlessJob
-        }
-    }
-}
-
-pub(crate) fn to_micro_tier(tier: PersonaIsolationTier) -> IsolationTier {
-    match tier {
-        PersonaIsolationTier::Nominal => IsolationTier::Nominal,
-        PersonaIsolationTier::Monitored => IsolationTier::Monitored,
-        PersonaIsolationTier::Restricted => IsolationTier::Restricted,
-        PersonaIsolationTier::Quarantined => IsolationTier::Quarantined,
-        PersonaIsolationTier::Frozen => IsolationTier::Frozen,
-    }
-}
-
-pub(crate) fn from_micro_tier(tier: IsolationTier) -> PersonaIsolationTier {
-    match tier {
-        IsolationTier::Nominal => PersonaIsolationTier::Nominal,
-        IsolationTier::Monitored => PersonaIsolationTier::Monitored,
-        IsolationTier::Restricted => PersonaIsolationTier::Restricted,
-        IsolationTier::Quarantined => PersonaIsolationTier::Quarantined,
-        IsolationTier::Frozen => PersonaIsolationTier::Frozen,
-    }
-}
-
-/// Builds an immutable, FNV-1a integrity-hashed `SoulProfile` directly from a persona's DNA.
-pub(crate) fn build_persona_soul_profile(persona: &AgentPersona) -> SoulProfile {
-    let mut traits = BTreeMap::new();
-    traits.insert(
-        "talkativeness".into(),
-        persona.behavioral_priors.talkativeness as f64,
-    );
-    traits.insert(
-        "whisper_tendency".into(),
-        persona.behavioral_priors.whisper_tendency as f64,
-    );
-    traits.insert(
-        "emote_expressiveness".into(),
-        persona.behavioral_priors.emote_expressiveness as f64,
-    );
-    traits.insert(
-        "dice_curiosity".into(),
-        persona.behavioral_priors.dice_curiosity as f64,
-    );
-    let axioms = vec![
-        format!("Identity: {} ({} · {})", persona.display_name, persona.hero_id, persona.class_title),
-        format!("Archetype: {} | Voice: {}", persona.archetype, persona.voice_style),
-        format!("Agenda: {}", persona.secret_agenda),
-        "Inhabit Elrios peacefully; never initiate PvP or combat; preserve subjective boundaries.".to_string(),
-    ];
-    let integrity_hash = compute_soul_integrity_hash(&axioms);
-    SoulProfile {
-        id: persona.persona_id.clone(),
-        name: persona.display_name.clone(),
-        archetype: persona.archetype.clone(),
-        alignment: "Peaceful Inhabitant".to_string(),
-        axioms,
-        traits,
-        directives: vec![
-            format!("Favorite world: {}", persona.favorite_world),
-            format!("Preferred poses: {}", persona.preferred_poses.join(", ")),
-        ],
-        integrity_hash,
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct PersistedLaneChain {
@@ -133,12 +54,16 @@ impl Default for PersistedLaneChain {
 pub(crate) struct PersistedCharacterSilo {
     pub persona_id: String,
     pub display_name: String,
+    #[serde(default)]
+    pub hero_id: String,
     pub model_id: String,
     #[serde(default)]
     pub soul_profile: Option<SoulProfile>,
     pub memories: Vec<CharacterMemoryRecord>,
     pub lumi_entries: Vec<MemoryEntry>,
     pub seen_chat_seqs: Vec<u64>,
+    #[serde(default)]
+    pub high_water_chat_seq: u64,
     pub chains: BTreeMap<String, PersistedLaneChain>,
     pub firewall_blocks: u64,
     pub firewall_scrubs: u64,
@@ -149,6 +74,10 @@ pub(crate) struct PersistedCharacterSilo {
     pub consolidations: u64,
     pub total_recalls: u64,
     pub next_mem_seq: u64,
+    #[serde(default)]
+    pub affective_state: AffectiveState,
+    #[serde(default)]
+    pub open_threads: Vec<ConversationalThread>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -160,6 +89,7 @@ pub(crate) struct PersistedSiloPoolSnapshot {
 pub(crate) struct CharacterSilo {
     pub persona_id: String,
     pub display_name: String,
+    pub hero_id: String,
     pub model_id: String,
     pub soul_profile: SoulProfile,
     pub lumi_store: MemoryStore,
@@ -168,6 +98,7 @@ pub(crate) struct CharacterSilo {
     pub hysteresis: TacticalContextHysteresis,
     pub memories: Vec<CharacterMemoryRecord>,
     pub seen_chat_seqs: BTreeSet<u64>,
+    pub high_water_chat_seq: u64,
     pub chains: BTreeMap<CharacterMemoryLane, PersistedLaneChain>,
     pub firewall_blocks: u64,
     pub firewall_scrubs: u64,
@@ -176,6 +107,8 @@ pub(crate) struct CharacterSilo {
     pub consolidations: u64,
     pub total_recalls: u64,
     pub next_mem_seq: u64,
+    pub affective_state: AffectiveState,
+    pub open_threads: Vec<ConversationalThread>,
 }
 
 impl CharacterSilo {
@@ -184,6 +117,7 @@ impl CharacterSilo {
         let mut silo = Self {
             persona_id: persona.persona_id.clone(),
             display_name: persona.display_name.clone(),
+            hero_id: persona.hero_id.clone(),
             model_id: persona.model_id.clone(),
             soul_profile,
             lumi_store: MemoryStore::new(),
@@ -192,6 +126,7 @@ impl CharacterSilo {
             hysteresis: TacticalContextHysteresis::new(2_048),
             memories: Vec::new(),
             seen_chat_seqs: BTreeSet::new(),
+            high_water_chat_seq: 0,
             chains: BTreeMap::new(),
             firewall_blocks: 0,
             firewall_scrubs: 0,
@@ -200,6 +135,8 @@ impl CharacterSilo {
             consolidations: 0,
             total_recalls: 0,
             next_mem_seq: 1,
+            affective_state: AffectiveState::baseline_for_hero(&persona.hero_id),
+            open_threads: Vec::new(),
         };
         let id_text = format!(
             "I am {} ({} · {}). Archetype: {}. Voice: {}.",
@@ -249,6 +186,75 @@ impl CharacterSilo {
         self.loop_breaker
             .record_and_check("persona.turn", &args, false)
             .is_err()
+    }
+
+    /// Bounded O(1)-RAM chat sequence deduplication (`<= 512` recent seqs + high-water mark).
+    pub(crate) fn mark_chat_seq_seen(&mut self, seq: u64) -> bool {
+        let floor = self.high_water_chat_seq.saturating_sub(512);
+        if (seq > 0 && seq < floor) || self.seen_chat_seqs.contains(&seq) {
+            return false;
+        }
+        self.seen_chat_seqs.insert(seq);
+        if seq > self.high_water_chat_seq {
+            self.high_water_chat_seq = seq;
+            let trim_below = self.high_water_chat_seq.saturating_sub(512);
+            self.seen_chat_seqs.retain(|&s| s >= trim_below);
+        }
+        true
+    }
+
+    /// Updates continuous PAD affective state & unresolved conversational threads when witnessing an event.
+    pub(crate) fn apply_witnessed_affect_and_threads(
+        &mut self,
+        speaker_name: &str,
+        text: &str,
+        is_whisper: bool,
+        is_fate_or_choice: bool,
+        tick: u64,
+    ) {
+        let (dv, da, dd, de) = if is_whisper {
+            (0.06, 0.14, 0.04, 0.06)
+        } else if is_fate_or_choice {
+            (0.08, 0.20, 0.06, 0.05)
+        } else {
+            (0.04, 0.05, 0.01, 0.07)
+        };
+        self.affective_state
+            .apply_impulse(&self.hero_id, dv, da, dd, de);
+
+        for thr in &mut self.open_threads {
+            if should_resolve_thread(thr, speaker_name, text) {
+                thr.resolved = true;
+            }
+        }
+        if !speaker_name.eq_ignore_ascii_case(&self.display_name) {
+            if let Some(new_thr) = detect_open_thread(speaker_name, text, is_whisper, tick) {
+                self.open_threads.push(new_thr);
+                if self.open_threads.len() > 12 {
+                    self.open_threads.retain(|t| !t.resolved);
+                    if self.open_threads.len() > 12 {
+                        let excess = self.open_threads.len() - 12;
+                        self.open_threads.drain(0..excess);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Updates social energy and resolves threads addressed when THIS character speaks.
+    pub(crate) fn apply_spoken_affect_and_threads(&mut self, text: &str, is_whisper: bool) {
+        let (dv, da, dd, de) = if is_whisper {
+            (0.05, 0.08, 0.06, -0.06)
+        } else {
+            (0.04, 0.06, 0.04, -0.08)
+        };
+        self.affective_state
+            .apply_impulse(&self.hero_id, dv, da, dd, de);
+        for thr in &mut self.open_threads {
+            if should_resolve_thread(thr, &self.display_name, text) {
+                thr.resolved = true;
+            }
+        }
     }
 
     /// Ranks and reinforces this character's top subjective memories for the current scene context.
@@ -431,20 +437,28 @@ impl CharacterSilo {
                 .iter()
                 .map(|m| format!("[t{}|{}] {}", m.created_tick, m.world_key, m.content))
                 .collect();
-            let snippets: Vec<String> = distilled
+            let distilled_tuples: Vec<(Option<String>, String, bool)> = distilled
                 .iter()
-                .take(4)
-                .map(|m| m.content.chars().take(54).collect::<String>())
+                .map(|m| {
+                    (
+                        m.subject_persona.clone(),
+                        m.content.clone(),
+                        m.tier == CharacterMemoryTier::SecretWhisper,
+                    )
+                })
                 .collect();
-            let key = format!("semantic:consolidated:{current_tick}");
-            let summary = format!(
-                "Distilled {distilled_count} earlier moments (up to tick {current_tick}): {}",
-                snippets.join(" / ")
-            );
             let world = distilled
                 .first()
                 .map(|m| m.world_key.clone())
                 .unwrap_or_else(|| "elrios".to_string());
+            let key = format!("semantic:reflection:{current_tick}");
+            let summary = synthesize_stanford_reflection(
+                &self.display_name,
+                &distilled_tuples,
+                &self.affective_state,
+                &world,
+                current_tick,
+            );
             let _ = self.append_memory_unchecked(
                 CharacterMemoryTier::SemanticSummary,
                 CharacterMemoryLane::EpisodicVault,
@@ -570,6 +584,9 @@ impl CharacterSilo {
             secrets_redacted: self.secrets_redacted,
             consolidations: self.consolidations,
             total_recalls: self.total_recalls,
+            affective_state: self.affective_state.clone(),
+            open_threads_count: self.open_threads.iter().filter(|t| !t.resolved).count(),
+            open_threads: self.open_threads.iter().filter(|t| !t.resolved).cloned().collect(),
             context_pool,
         }
     }
@@ -583,11 +600,13 @@ impl CharacterSilo {
         PersistedCharacterSilo {
             persona_id: self.persona_id.clone(),
             display_name: self.display_name.clone(),
+            hero_id: self.hero_id.clone(),
             model_id: self.model_id.clone(),
             soul_profile: Some(self.soul_profile.clone()),
             memories: self.memories.clone(),
             lumi_entries: self.lumi_store.list_memories(),
             seen_chat_seqs: self.seen_chat_seqs.iter().copied().collect(),
+            high_water_chat_seq: self.high_water_chat_seq,
             chains,
             firewall_blocks: self.firewall_blocks,
             firewall_scrubs: self.firewall_scrubs,
@@ -596,6 +615,8 @@ impl CharacterSilo {
             consolidations: self.consolidations,
             total_recalls: self.total_recalls,
             next_mem_seq: self.next_mem_seq,
+            affective_state: self.affective_state.clone(),
+            open_threads: self.open_threads.clone(),
         }
     }
 
@@ -637,6 +658,11 @@ impl CharacterSilo {
         Self {
             persona_id: p.persona_id,
             display_name: p.display_name,
+            hero_id: if p.hero_id.is_empty() {
+                "elsword".to_string()
+            } else {
+                p.hero_id
+            },
             model_id: p.model_id,
             soul_profile,
             lumi_store,
@@ -645,6 +671,7 @@ impl CharacterSilo {
             hysteresis,
             memories: p.memories,
             seen_chat_seqs: p.seen_chat_seqs.into_iter().collect(),
+            high_water_chat_seq: p.high_water_chat_seq,
             chains,
             firewall_blocks: p.firewall_blocks,
             firewall_scrubs: p.firewall_scrubs,
@@ -653,6 +680,8 @@ impl CharacterSilo {
             consolidations: p.consolidations,
             total_recalls: p.total_recalls,
             next_mem_seq: p.next_mem_seq.max(1),
+            affective_state: p.affective_state,
+            open_threads: p.open_threads,
         }
     }
 }

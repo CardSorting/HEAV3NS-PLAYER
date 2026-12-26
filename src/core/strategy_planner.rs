@@ -15,6 +15,9 @@ use crate::domain::interfaces::{
 };
 use crate::domain::observation_types::WorldObservation;
 use crate::domain::persona_types::AgentPersona;
+use crate::plumbing::affect_and_rhythm::{
+    render_open_threads_anchor, synthesize_loop_breaker_catalyst, ConversationBeat,
+};
 use crate::plumbing::crc32::now_ms;
 use crate::plumbing::silo_memory_math::compress_roleplay_context;
 use std::collections::BTreeMap;
@@ -156,12 +159,22 @@ impl RoleplayStrategyPlanner {
         // 5. 4-Scout Parallel Social Context Legion (< 50 us)
         let legion = consult_social_legion(obs);
 
-        // 6. Pull shared world-level lore from HEAV3NS-FLOW Knowledge Bridge + Pyramid Compression
+        // 6. Pull shared world-level lore from HEAV3NS-FLOW Knowledge Bridge + Affect/Threads + Pyramid Compression
         let kb_ctx = flow.fetch_context_window(&obs.session_id, 1536).await;
+        let beat = ConversationBeat::for_message_count(obs.recent_chat.len());
+        let affect_anchor = recall.affective_state.render_prompt_anchor();
+        let threads_anchor = render_open_threads_anchor(&recall.open_threads);
         let mut combined_raw = format!(
-            "{phase_anchor}\n{recent_summary} | legion:[{}] | silo_kv:[{}] | {}",
-            legion.fused_summary, recall.working_kv_context, recall.lumi_memory_envelope
+            "{phase_anchor} [BEAT: {}]\n{affect_anchor}\n{recent_summary} | legion:[{}] | silo_kv:[{}] | {}",
+            beat.as_str(),
+            legion.fused_summary,
+            recall.working_kv_context,
+            recall.lumi_memory_envelope
         );
+        if !threads_anchor.is_empty() {
+            combined_raw.push('\n');
+            combined_raw.push_str(&threads_anchor);
+        }
         if !delta.rendered_anchor.is_empty() {
             combined_raw.push('\n');
             combined_raw.push_str(&delta.rendered_anchor);
@@ -180,6 +193,9 @@ impl RoleplayStrategyPlanner {
         let est_tokens = (combined.len() / 4).max(16);
 
         let mut directive = flow.generate_roleplay_turn(persona, obs, &combined).await?;
+        if directive.emotion.trim().is_empty() {
+            directive.emotion = recall.affective_state.dominant_emotion.clone();
+        }
         if directive.pose_id.is_none() {
             directive.pose_id = legion.suggested_pose;
         }
@@ -187,7 +203,7 @@ impl RoleplayStrategyPlanner {
             directive.approach_target = legion.suggested_partner;
         }
 
-        // 7. Hermetic per-character anti-repetition loop breaker (`G1` — zero cross-persona contamination!)
+        // 7. Hermetic per-character anti-repetition loop breaker (`G1` — persona-voiced catalyst!)
         let sig = format!(
             "{}:{:?}:{}",
             persona.persona_id,
@@ -195,14 +211,30 @@ impl RoleplayStrategyPlanner {
             directive.say.as_deref().unwrap_or("")
         );
         if silos.check_persona_loop_signature(&persona.persona_id, &sig) {
+            let sig_expr = persona
+                .speech_register
+                .signature_expressions
+                .first()
+                .map(String::as_str)
+                .unwrap_or("Wait a moment—");
+            let topic_aff = persona
+                .speech_register
+                .topic_affinities
+                .get((obs.tick as usize) % persona.speech_register.topic_affinities.len().max(1))
+                .map(String::as_str)
+                .unwrap_or("the story ahead");
             directive.stance = SocialStance::StoryNarrate;
             directive.roll_fate_dice = true;
-            directive.say = Some(format!(
-                "*pauses with a sudden spark* Wait — let's change the rhythm here in {} and see what fate rolls next!",
-                obs.world_key.replace('_', " ")
+            directive.say = Some(synthesize_loop_breaker_catalyst(
+                &persona.display_name,
+                sig_expr,
+                topic_aff,
+                recall.open_threads.first(),
+                &obs.world_key,
+                obs.tick,
             ));
             directive.internal_thought = format!(
-                "{} [silo-loop-breaker injected narrative catalyst]",
+                "{} [silo-loop-breaker injected persona-voiced catalyst]",
                 directive.internal_thought
             );
         }

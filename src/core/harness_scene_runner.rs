@@ -14,7 +14,7 @@ use crate::domain::observation_types::WorldObservation;
 use crate::domain::persona_types::ChatChannelKind;
 use crate::domain::replay_types::SocialSceneSummary;
 use crate::plumbing::social_initiative::{
-    select_next_emergent_speaker, InitiativeCandidate, LastUtteranceCue,
+    select_next_emergent_speaker_with_threads, InitiativeCandidate, LastUtteranceCue,
 };
 use std::collections::BTreeSet;
 
@@ -205,7 +205,26 @@ impl PlayerHarness {
                     spoke_last_turn: last_speaker_idx == Some(i) && personas.len() > 1,
                 })
                 .collect();
-            let speaker_idx = select_next_emergent_speaker(&candidates, &cue, round);
+            let last_speaker_name = last_chat.map(|m| m.speaker_name.as_str()).unwrap_or("");
+            let silo_summaries = self.silos.list_silos();
+            let thread_and_energy: Vec<(bool, f32)> = personas
+                .iter()
+                .map(|p| {
+                    silo_summaries
+                        .iter()
+                        .find(|s| s.persona_id == p.persona_id)
+                        .map(|s| {
+                            let has_thr = !last_speaker_name.is_empty()
+                                && s.open_threads.iter().any(|t| {
+                                    !t.resolved && t.partner_name.eq_ignore_ascii_case(last_speaker_name)
+                                });
+                            (has_thr, s.affective_state.social_energy)
+                        })
+                        .unwrap_or((false, 0.85))
+                })
+                .collect();
+            let speaker_idx =
+                select_next_emergent_speaker_with_threads(&candidates, &thread_and_energy, &cue, round);
             turns_spoken[speaker_idx] = turns_spoken[speaker_idx].saturating_add(1);
             last_speaker_idx = Some(speaker_idx);
 

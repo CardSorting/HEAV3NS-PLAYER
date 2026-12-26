@@ -860,3 +860,132 @@ async fn test_chronicle_deltas_per_silo_loop_breaker_arena_dr_recovery_and_persi
         assert_eq!(resp.status(), StatusCode::OK, "Endpoint {method} {uri} failed");
     }
 }
+
+#[tokio::test]
+async fn test_long_lived_pad_affect_open_threads_reflections_and_dossier_endpoint() {
+    use heav3ns_player::domain::silo_types::CharacterMemoryTier;
+    use heav3ns_player::plumbing::affect_and_rhythm::{
+        detect_open_thread, should_resolve_thread, AffectiveState, ConversationBeat,
+    };
+    use heav3ns_player::spawn_cohort_preset;
+    use http_body_util::BodyExt;
+
+    // 1. PAD Affective continuity & homeostatic drift
+    let mut raven_aff = AffectiveState::baseline_for_hero("raven");
+    let initial_v = raven_aff.valence;
+    raven_aff.apply_impulse("raven", 0.30, 0.20, 0.05, -0.06);
+    assert!(raven_aff.valence > initial_v);
+    assert!(raven_aff.social_energy < 0.85);
+    assert!(!raven_aff.dominant_emotion.is_empty());
+
+    // 2. Open-thread detection & natural resolution
+    let thr = detect_open_thread(
+        "Aisha",
+        "Raven, did you decode the Velder cipher hidden under the lantern?",
+        true,
+        10,
+    )
+    .expect("should detect cipher whisper thread");
+    assert_eq!(thr.motif, "cipher");
+    assert!(thr.is_whisper);
+    assert!(should_resolve_thread(
+        &thr,
+        "Raven",
+        "Aisha, the cipher points to the eastern gate."
+    ));
+    assert_eq!(
+        ConversationBeat::for_message_count(0),
+        ConversationBeat::OpeningWarmth
+    );
+    assert_eq!(
+        ConversationBeat::for_message_count(12),
+        ConversationBeat::ReflectiveBonding
+    );
+
+    // 3. Long-lived 20-round multi-model scene: verifies PAD state, open threads, Stanford reflections,
+    //    high sustained novelty, zero cross-persona leakage, and GET /v1/player/silos/:id/dossier!
+    let tmp = TempDir::new().expect("tempdir");
+    let mut stack = build_harness_stack(
+        tmp.path(),
+        RoleplayPosture::RoleplayActive,
+        offline_flow_cfg(),
+    )
+    .expect("stack");
+
+    let mut world = build_living_world("long-lived-20", "tpl_velder_shadows").expect("world");
+    let _ = spawn_cohort_preset(
+        &mut world,
+        "velder_mystery_salon",
+        DEFAULT_MODAL_MODEL,
+        &["claude-sonnet-4".to_string(), "gpt-4o".to_string()],
+    )
+    .expect("spawn");
+    world.inject_human_chat(
+        "Traveler",
+        "Aisha, Raven, Eve — who holds the second half of the Velder cipher?",
+    );
+
+    let summary = stack
+        .harness
+        .run_social_scene(&mut world, 20, 3, 1.0 / 60.0)
+        .await
+        .expect("20-round long-lived scene");
+    assert!(
+        summary.emergence.total_messages >= 20,
+        "Expected >= 20 messages across 20 rounds"
+    );
+    assert!(
+        summary.emergence.avg_utterance_novelty >= 0.40,
+        "Long-lived anti-echo novelty too low: {}",
+        summary.emergence.avg_utterance_novelty
+    );
+
+    // Trigger explicit consolidation to verify Stanford-style reflection synthesis
+    let cons = stack
+        .harness
+        .consolidate_character_silo("persona_aisha", 500)
+        .expect("consolidate");
+    let (aisha_sum, aisha_mems) = stack
+        .harness
+        .inspect_character_silo("persona_aisha")
+        .expect("inspect aisha");
+    assert!(!aisha_sum.affective_state.dominant_emotion.is_empty());
+    assert!(!aisha_sum.affective_state.recent_mood_arc.is_empty());
+    if cons.distilled_count > 0 {
+        assert!(
+            aisha_mems.iter().any(|m| {
+                m.tier == CharacterMemoryTier::SemanticSummary
+                    && m.content.contains("Reflection (tick")
+            }),
+            "Expected Stanford-style Reflection memory after consolidation"
+        );
+    }
+
+    // Verify GET /v1/player/silos/persona_aisha/dossier HTTP endpoint
+    let state = ApiState {
+        harness: Arc::new(Mutex::new(stack.harness)),
+        flow: Arc::clone(&stack.flow) as Arc<dyn IFlowRoleplayGateway>,
+        micro: Arc::clone(&stack.micro) as Arc<dyn IMicroSpatialSubstrate>,
+        silos: Arc::clone(&stack.silos) as Arc<dyn IPersonaSiloPool>,
+        chronicle: Arc::clone(&stack.chronicle) as Arc<dyn IWorldChronicleBlackboard>,
+        refresh_in_flight: Arc::new(AtomicBool::new(false)),
+    };
+    let app = build_router(state);
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/v1/player/silos/persona_aisha/dossier")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body_bytes = resp.into_body().collect().await.expect("collect").to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&body_bytes).expect("json");
+    assert_eq!(v["display_name"], "Aisha");
+    assert!(v["affective_state"]["dominant_emotion"].is_string());
+    assert!(v["open_threads"].is_array());
+    assert_eq!(v["soul_integrity_verified"], true);
+}

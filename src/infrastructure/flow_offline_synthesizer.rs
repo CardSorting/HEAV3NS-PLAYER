@@ -7,7 +7,9 @@ use crate::domain::harness_types::{RoleplayDirective, SocialStance};
 use crate::domain::observation_types::{InhabitantObservation, WorldObservation};
 use crate::domain::persona_types::AgentPersona;
 use crate::personas::blueprint::PairwiseBondSeed;
+use crate::plumbing::affect_and_rhythm::ConversationBeat;
 use crate::plumbing::crc32::now_ms;
+use crate::plumbing::emergence_math::jaccard_similarity;
 use crate::plumbing::roleplay_catalog::RoleplayMood;
 use crate::plumbing::social_initiative::extract_topic_callback;
 use serde_json::{json, Value};
@@ -373,12 +375,43 @@ pub(crate) fn synthesize_persona_turn(
             )
         };
 
+    let beat = ConversationBeat::for_message_count(obs.recent_chat.len());
+    let beat_flavor = match beat {
+        ConversationBeat::OpeningWarmth => "as the lanterns settle",
+        ConversationBeat::CuriosityProbe => "if we look a layer deeper",
+        ConversationBeat::SecretUndercurrent => "keeping our voices low",
+        ConversationBeat::DramaticTwist => "right as the chapter turns",
+        ConversationBeat::ReflectiveBonding => "after everything we've traded tonight",
+    };
+
+    let mut say_opt = say;
+    if let Some(ref candidate) = say_opt {
+        let too_similar = obs
+            .recent_chat
+            .iter()
+            .rev()
+            .take(6)
+            .any(|m| jaccard_similarity(candidate, &m.text) > 0.52);
+        if too_similar {
+            let alt_topic = persona
+                .speech_register
+                .topic_affinities
+                .get((turn_idx + 2) % persona.speech_register.topic_affinities.len().max(1))
+                .map(String::as_str)
+                .unwrap_or("the shifting story");
+            say_opt = Some(format!(
+                "{sig_expr} {partner_name}, {beat_flavor}, I keep coming back to {alt_topic} — {} ({model_phrase}).",
+                persona.secret_agenda
+            ));
+        }
+    }
+
     RoleplayDirective {
         persona_id: persona.persona_id.clone(),
         model_id: persona.model_id.clone(),
         stance,
         emotion,
-        say,
+        say: say_opt,
         emote_action: emote,
         whisper_to,
         whisper_text,

@@ -54,11 +54,7 @@ pub struct PersonaSiloPool {
 impl PersonaSiloPool {
     pub fn in_memory() -> Self {
         Self {
-            inner: Mutex::new(PoolInner {
-                silos: BTreeMap::new(),
-                lru: VecDeque::new(),
-                max_silos: MAX_ACTIVE_SILOS,
-            }),
+            inner: Mutex::new(PoolInner { silos: BTreeMap::new(), lru: VecDeque::new(), max_silos: MAX_ACTIVE_SILOS }),
             context_pool: PersonaContextPool::in_memory(),
             padded_rooms: PaddedRoomManager::new(),
             dr_vault: SiloDrVault::in_memory(),
@@ -68,34 +64,20 @@ impl PersonaSiloPool {
 
     pub fn open_persistent(data_dir: impl AsRef<Path>) -> Result<Self, PlayerError> {
         let dir = data_dir.as_ref().join("silos");
-        fs::create_dir_all(&dir)
-            .map_err(|e| PlayerError::StorageIo(format!("create silos dir failed: {e}")))?;
+        fs::create_dir_all(&dir).map_err(|e| PlayerError::StorageIo(format!("create silos dir failed: {e}")))?;
         let path = dir.join(SILO_SNAPSHOT_FILENAME);
-        let context_pool = PersonaContextPool::open_persistent(&data_dir)?;
-        let dr_vault = SiloDrVault::open_persistent(&data_dir)?;
         let pool = Self {
-            inner: Mutex::new(PoolInner {
-                silos: BTreeMap::new(),
-                lru: VecDeque::new(),
-                max_silos: MAX_ACTIVE_SILOS,
-            }),
-            context_pool,
+            inner: Mutex::new(PoolInner { silos: BTreeMap::new(), lru: VecDeque::new(), max_silos: MAX_ACTIVE_SILOS }),
+            context_pool: PersonaContextPool::open_persistent(&data_dir)?,
             padded_rooms: PaddedRoomManager::new(),
-            dr_vault,
+            dr_vault: SiloDrVault::open_persistent(&data_dir)?,
             store_path: Some(path.clone()),
         };
-
         if path.exists() {
             if let Ok(bytes) = fs::read(&path) {
                 match decode_jsonb_or_json::<PersistedSiloPoolSnapshot>(&bytes) {
-                    Ok(snap) => {
-                        pool.inner.lock().load_snapshot(snap);
-                    }
-                    Err(_) => {
-                        let quarantine =
-                            path.with_extension(format!("jsonb.corrupt.{}", now_ms()));
-                        let _ = fs::rename(&path, &quarantine);
-                    }
+                    Ok(snap) => { pool.inner.lock().load_snapshot(snap); }
+                    Err(_) => { let _ = fs::rename(&path, path.with_extension(format!("jsonb.corrupt.{}", now_ms()))); }
                 }
             }
         }
@@ -229,9 +211,6 @@ impl IPersonaSiloPool for PersonaSiloPool {
         let mut ingested = 0usize;
 
         for msg in &obs.recent_chat {
-            if silo.seen_chat_seqs.contains(&msg.seq) {
-                continue;
-            }
             if msg.channel == ChatChannelKind::PrivateWhisper {
                 let is_sender = msg.speaker_id == persona.persona_id;
                 let is_recipient = msg
@@ -243,7 +222,16 @@ impl IPersonaSiloPool for PersonaSiloPool {
                     continue;
                 }
             }
-            silo.seen_chat_seqs.insert(msg.seq);
+            if !silo.mark_chat_seq_seen(msg.seq) {
+                continue;
+            }
+            silo.apply_witnessed_affect_and_threads(
+                &msg.speaker_name,
+                &msg.text,
+                msg.channel == ChatChannelKind::PrivateWhisper,
+                matches!(msg.channel, ChatChannelKind::FateDice | ChatChannelKind::StoryChoice),
+                obs.tick,
+            );
 
             let trigger_hit = persona.speech_register.social_triggers.iter().any(|trig| {
                 memory_tokens(trig)
@@ -369,6 +357,7 @@ impl IPersonaSiloPool for PersonaSiloPool {
             .chars()
             .take(80)
             .collect();
+        silo.apply_spoken_affect_and_threads(&snippet, directive.whisper_text.is_some());
         let fold = silo.hysteresis.push_and_maybe_fold(
             obs.tick,
             format!(
@@ -453,6 +442,8 @@ impl IPersonaSiloPool for PersonaSiloPool {
         let working_kv = silo.hysteresis.render_stable_context();
         let fw_blocks = silo.firewall_blocks;
         let soul_hash = silo.soul_profile.integrity_hash.clone();
+        let affective_state = silo.affective_state.clone();
+        let open_threads: Vec<_> = silo.open_threads.iter().filter(|t| !t.resolved).cloned().collect();
         drop(guard);
 
         let archive_hits = self
@@ -485,6 +476,8 @@ impl IPersonaSiloPool for PersonaSiloPool {
             archive_hits,
             lumi_memory_envelope: lumi_envelope,
             working_kv_context: working_kv,
+            affective_state,
+            open_threads,
             firewall_blocks_total: fw_blocks,
         }
     }

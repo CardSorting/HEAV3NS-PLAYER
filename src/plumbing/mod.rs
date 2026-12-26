@@ -1,4 +1,5 @@
 // [LAYER: PLUMBING]
+pub mod affect_and_rhythm;
 pub mod binary_wal_codec;
 pub mod context_hysteresis;
 pub mod crc32;

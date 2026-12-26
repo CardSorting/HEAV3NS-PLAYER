@@ -3,6 +3,7 @@
 //! 5-Tier Padded Room Containment Ladder, `LUMI-MEMORY/1` Recall Packets, Consolidation Reports,
 //! and Isolation Audits (0% I/O, 0 `.unwrap()`).
 
+use crate::plumbing::affect_and_rhythm::{AffectiveState, ConversationalThread};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -155,6 +156,10 @@ pub struct MemoryRecallPacket {
     pub archive_hits: Vec<ContextPoolQueryHit>,
     pub lumi_memory_envelope: String,
     pub working_kv_context: String,
+    #[serde(default)]
+    pub affective_state: AffectiveState,
+    #[serde(default)]
+    pub open_threads: Vec<ConversationalThread>,
     pub recall_hits: usize,
     pub firewall_blocks_total: u64,
 }
@@ -198,6 +203,12 @@ pub struct PersonaSiloSummary {
     pub secrets_redacted: u64,
     pub consolidations: u64,
     pub total_recalls: u64,
+    #[serde(default)]
+    pub affective_state: AffectiveState,
+    #[serde(default)]
+    pub open_threads_count: usize,
+    #[serde(default)]
+    pub open_threads: Vec<ConversationalThread>,
     pub context_pool: PersonaContextPoolSummary,
 }
 

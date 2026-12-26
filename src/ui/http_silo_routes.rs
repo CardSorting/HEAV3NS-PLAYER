@@ -265,6 +265,42 @@ pub(crate) async fn handle_silo_release(
     }
 }
 
+pub(crate) async fn handle_silo_dossier(
+    State(state): State<ApiState>,
+    AxumPath(persona_id): AxumPath<String>,
+) -> Response {
+    let h = state.harness.lock().await;
+    match h.inspect_character_silo(&persona_id) {
+        Ok((summary, memories)) => {
+            let reflections: Vec<String> = memories
+                .iter()
+                .filter(|m| m.tier == CharacterMemoryTier::SemanticSummary)
+                .map(|m| m.content.clone())
+                .collect();
+            let persona = h.resolve_persona(&persona_id, &summary.display_name);
+            Json(json!({
+                "persona_id": persona_id,
+                "display_name": summary.display_name,
+                "hero_id": persona.hero_id,
+                "class_title": persona.class_title,
+                "archetype": persona.archetype,
+                "model_id": summary.model_id,
+                "affective_state": summary.affective_state,
+                "open_threads": summary.open_threads,
+                "reflections": reflections,
+                "bond_seeds": persona.bond_seeds,
+                "behavioral_priors": persona.behavioral_priors,
+                "isolation_tier": summary.isolation_tier,
+                "soul_integrity_verified": summary.soul_integrity_verified,
+                "chain_verified": summary.chain_verified,
+                "context_pool": summary.context_pool,
+            }))
+            .into_response()
+        }
+        Err(e) => map_err(e),
+    }
+}
+
 pub(crate) async fn handle_get_phases(State(state): State<ApiState>) -> impl IntoResponse {
     let h = state.harness.lock().await;
     Json(h.narrative_phase_plan())

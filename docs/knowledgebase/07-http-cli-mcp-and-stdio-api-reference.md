@@ -13,6 +13,7 @@ Complete operational surface for **HEAV3NS-PLAYER** across its CLI binary, 34-ro
 | `heav3ns-player flight` | Runs `RP-01..RP-10` deterministic offline flight suite (`--data-dir`, `--modal-url`) |
 | `heav3ns-player scene` (alias `demo`) | Runs multi-persona emergent scene (`--story`, `--cohort`, `--personas`, `--models`, `--rounds`, `--posture`, `--say`, `--transcript`) |
 | `heav3ns-player populate-room` | Populates up to 4 live RP Room cast slots (`0..=3`, `RpRoomSlotOnly`) on `HEAV3NS-SERVER` (`--server-url`, `--room-id`, `--story`, `--cohort`, `--models`, `--rounds`, `--leave-on-exit`, `--transcript`) |
+| `heav3ns-player dossier` | Prints a human-readable Character Psychological & Behavioral Dossier (`--persona`, `--story`, `--rounds`) |
 | `heav3ns-player personas` | Prints JSON descriptors of all 8 hero factories, 4 cohort presets & blueprints |
 | `heav3ns-player stories` | Prints all 8 interactive `HEAV3NS-CLIENT` Story Templates |
 | `heav3ns-player silos` | Runs a multi-persona Velder scene and prints full cryptographic `SiloIsolationAuditReport` |
@@ -45,6 +46,7 @@ Complete operational surface for **HEAV3NS-PLAYER** across its CLI binary, 34-ro
 | `POST /v1/player/silos/verify` | Verify SHA-256 chains, `GLXB` v2 pools, Soul Vaults & zero cross-persona leakage |
 | `POST /v1/player/silos/dr/snapshot` · `scrub` · `recover` | Arbiter SHA-256 Disaster Recovery snapshot, scrub, and restore |
 | `GET /v1/player/silos/:persona_id` | Inspect a character's silo summary & private `LUMI-MEMORY/1` records |
+| `GET /v1/player/silos/:persona_id/dossier` | Structured Character Psychological & Behavioral Dossier (PAD affect, open threads, reflections, bonds, safety) |
 | `POST /v1/player/silos/:persona_id/memory` | Write a memory record (screened by `TITAN-FIREWALL` & secret redactor) |
 | `POST /v1/player/silos/:persona_id/consolidate` | Consolidate episodic memory & spill archive batch into `GLXB` v2 shard pool |
 | `GET /v1/player/silos/:persona_id/pool` | Inspect 8-shard `GLXB` v2 compressed context pool summary |

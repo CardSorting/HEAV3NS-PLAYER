@@ -13,9 +13,9 @@ use crate::plumbing::world_atlas::plan_world_route;
 use crate::ui::http_silo_routes::{
     handle_advance_phase, handle_consolidate_silo, handle_dr_recover, handle_dr_scrub,
     handle_dr_snapshot, handle_get_phases, handle_inspect_silo, handle_list_chronicle,
-    handle_list_silos, handle_post_chronicle, handle_silo_pool_query, handle_silo_pool_summary,
-    handle_silo_pool_sweep, handle_silo_quarantine, handle_silo_release, handle_verify_silos,
-    handle_write_silo_memory,
+    handle_list_silos, handle_post_chronicle, handle_silo_dossier, handle_silo_pool_query,
+    handle_silo_pool_summary, handle_silo_pool_sweep, handle_silo_quarantine, handle_silo_release,
+    handle_verify_silos, handle_write_silo_memory,
 };
 pub use crate::ui::http_state::ApiState;
 use crate::ui::http_state::map_err;
@@ -182,6 +182,7 @@ pub fn build_router(state: ApiState) -> Router {
         .route("/v1/player/silos/dr/scrub", post(handle_dr_scrub))
         .route("/v1/player/silos/dr/recover", post(handle_dr_recover))
         .route("/v1/player/silos/:persona_id", get(handle_inspect_silo))
+        .route("/v1/player/silos/:persona_id/dossier", get(handle_silo_dossier))
         .route("/v1/player/silos/:persona_id/memory", post(handle_write_silo_memory))
         .route("/v1/player/silos/:persona_id/consolidate", post(handle_consolidate_silo))
         .route("/v1/player/silos/:persona_id/pool", get(handle_silo_pool_summary))

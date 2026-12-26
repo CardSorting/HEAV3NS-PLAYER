@@ -18,6 +18,7 @@ Managed inside a bounded LRU pool ([`persona_silo_pool.rs`](../../src/infrastruc
 | **Per-Silo `ToolLoopBreaker` (`G1`)** | `heav3ns-micro` LoopBreaker | Stops an individual character from repeating identical social actions or speech loops without affecting other inhabitants |
 | **Per-Silo `ArenaAllocator`** | Scoped scratch arena | Bounds per-turn prompt assembly memory strictly inside the owner silo |
 | **`last_chronicle_epoch` Cursor** | Delta Blackboard (`G15`–`G18`) | Pulls only strictly-public town announcements published since this character's last turn |
+| **Persistent PAD `AffectiveState` & `ConversationalThread`s** | Mehrabian PAD + Stanford Reflections ([`affect_and_rhythm.rs`](../../src/plumbing/affect_and_rhythm.rs)) | Tracks continuous `(valence, arousal, dominance)`, `social_energy`, unresolved whispers/questions, bounded `<= 512` `seen_chat_seqs` dedup, and distills Stanford-style character reflections on consolidation |
 
 ---
 
