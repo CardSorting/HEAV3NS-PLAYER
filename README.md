@@ -17,10 +17,10 @@
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg?style=flat-square&logo=rust)](https://www.rust-lang.org)
 [![Architecture](https://img.shields.io/badge/Joyzoning-5_Zone_%7C_0_Cycles_%7C_SOVEREIGN-blueviolet.svg?style=flat-square)](docs/CONSTITUTION.md)
 [![Storage](https://img.shields.io/badge/Disk_Format-0_Plain_.json_%7C_HPLR_%2B_GLXB_v2-cyan.svg?style=flat-square)](docs/knowledgebase/04-binary-wal-rewind-and-disaster-recovery.md)
-[![Tests](https://img.shields.io/badge/cargo_test-24%2F24_PASS-success.svg?style=flat-square)](#-empirical-verification--standards)
+[![Tests](https://img.shields.io/badge/cargo_test-25%2F25_PASS-success.svg?style=flat-square)](#-empirical-verification--standards)
 [![Flight](https://img.shields.io/badge/Flight_%26_Doctor-10%2F10_%26_6%2F6_PASS-brightgreen.svg?style=flat-square)](#-empirical-verification--standards)
 [![Panic-Free](https://img.shields.io/badge/src%2F_.unwrap()-0_Sites_%7C_forbid(unsafe)-blue.svg?style=flat-square)](docs/CONSTITUTION.md)
-[![MCP](https://img.shields.io/badge/Interfaces-34_HTTP_%7C_17_MCP_%7C_Stdio_%7C_CDP-teal.svg?style=flat-square)](docs/knowledgebase/07-http-cli-mcp-and-stdio-api-reference.md)
+[![MCP](https://img.shields.io/badge/Interfaces-35_HTTP_%7C_19_MCP_%7C_Stdio_%7C_CDP-teal.svg?style=flat-square)](docs/knowledgebase/07-http-cli-mcp-and-stdio-api-reference.md)
 
 <p align="center">
   <b>HEAV3NS-PLAYER</b> is a native Rust + Node.js <b>living-world roleplay inhabitation and emergent behavior observatory</b> for <b>HEAV3NS-CLIENT</b>, powered primarily by <b>Modal HEAV3NS-FLOW</b> (<code>meta-models/Muse-Glimmer-1.5-30B-NVFP4</code> + heterogeneous multi-model cohorts) and engineered with the cognitive siloing, binary durability, spatial mediation, and safety methodologies of <b>HEAV3NS-MICRO</b> under strict 5-Zone Joyzoning (<code>PLUMBING/personas → DOMAIN → INFRASTRUCTURE → CORE → UI</code>).
@@ -297,7 +297,7 @@ Complete reference: [KB-07: HTTP, CLI, MCP & Stdio API Reference](docs/knowledge
 
 | Verification Gate | Command | Measured Result |
 | :--- | :--- | :--- |
-| **Rust Integration & Invariant Suite** | `cargo test -- --nocapture` | **`24/24 PASS`** (`0` compiler warnings, `0` `.unwrap()` in `src/`) |
+| **Rust Integration & Invariant Suite** | `cargo test -- --nocapture` | **`25/25 PASS`** (`0` compiler warnings, `0` `.unwrap()` in `src/`) |
 | **Preflight Doctor (`PD-01`..`PD-06`)** | `cargo run --quiet -- doctor` | **`6/6 PASS`** (LineMap, Micro, Flow, Binary WAL, 8-Hero Catalog, KNC Wire) |
 | **Roleplay & Emergence Flight Suite** | `cargo run --quiet -- flight` | **`10/10 PASS`** (`RP-01`..`RP-10`, zero API keys) |
 | **Binary Storage & Zero-JSON Audit** | `cargo run --quiet -- audit --data-dir .heav3ns-player-data/phases-cli` | **`plain_json_files=0`**, `dropped_tail_bytes=0`, `clean=true` |

@@ -300,7 +300,43 @@ async fn test_native_mcp_jsonrpc_server_all_roleplay_tools() {
     .expect("list");
     let tools = list["result"]["tools"].as_array().expect("tools");
     assert_eq!(tools.len(), mcp_tool_catalog().len());
-    assert_eq!(tools.len(), 17);
+    assert_eq!(tools.len(), 19);
+
+    // 2b. Verify new inspect_persona_dossier & set_zone_policy MCP tools + bidirectional relationship friction
+    let dossier_reply = handle_mcp_request(
+        &mut stack.harness,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "tools/call",
+            "params": { "name": "inspect_persona_dossier", "arguments": { "persona_id": "persona_aisha" } }
+        }),
+    )
+    .await
+    .expect("dossier reply");
+    assert!(dossier_reply["result"]["structuredContent"]["affective_state"]["dominant_emotion"].is_string());
+
+    let policy_reply = handle_mcp_request(
+        &mut stack.harness,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 22,
+            "method": "tools/call",
+            "params": { "name": "set_zone_policy", "arguments": { "policy": "rp_room_slot_only" } }
+        }),
+    )
+    .await
+    .expect("policy reply");
+    assert_eq!(policy_reply["result"]["structuredContent"]["is_rp_room_only"], true);
+
+    let (frict_aff, frict_trust) = heav3ns_player::plumbing::emergence_math::compute_relationship_delta(
+        "guarded",
+        0.7,
+        false,
+        "I doubt you are telling the whole truth about what you are hiding.",
+    );
+    assert!(frict_aff < 0.0, "Expected guarded friction to cool affinity");
+    assert!(frict_trust > 0.0, "Expected candid debate to still build respect/trust");
 
     // 3. tools/call -> run_emergent_scene
     let scene = handle_mcp_request(

@@ -17,7 +17,7 @@ use crate::domain::interfaces::{BoxFuture, IFlowRoleplayGateway};
 use crate::domain::observation_types::WorldObservation;
 use crate::domain::persona_types::AgentPersona;
 use crate::infrastructure::flow_offline_synthesizer::{
-    apply_structured_rp, build_persona_system_prompt, roleplay_tool_schema, synthesize_persona_turn,
+    apply_structured_rp, build_roleplay_messages, roleplay_tool_schema, synthesize_persona_turn,
 };
 use crate::plumbing::crc32::sha256_str;
 use heav3ns_micro::parser::repair_json_string;
@@ -332,69 +332,8 @@ impl IFlowRoleplayGateway for FlowGatewayClient {
                 persona.model_id.as_str()
             };
 
-            let nearby: String = obs
-                .inhabitants
-                .iter()
-                .filter(|i| i.id != persona.persona_id)
-                .map(|i| {
-                    format!(
-                        "{} ({}, model={}, pose={}, emotion={}, x={:.0}, affinity={:.2})",
-                        i.display_name,
-                        i.class_title,
-                        i.model_id,
-                        i.active_pose,
-                        i.emotion,
-                        i.pos[0],
-                        i.affinity_toward_self
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("; ");
-
-            let transcript: String = obs
-                .recent_chat
-                .iter()
-                .rev()
-                .take(8)
-                .rev()
-                .map(|m| match &m.recipient_name {
-                    Some(rec) => format!("[WHISPER {}->{}]: {}", m.speaker_name, rec, m.text),
-                    None => format!("[{} ({})]: {}", m.speaker_name, m.emotion, m.text),
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-
-            let prompt_text = format!(
-                "Scene: '{}' (Chapter {}, mood={}, world={})\nScenario: {}\nChoices: {:?}\nNearby inhabitants: [{}]\nRecent chat:\n{}\nSocial brief: {}\n\nRespond authentically in character via `perform_roleplay_turn`.",
-                obs.story_title,
-                obs.story_chapter,
-                obs.room_mood.as_str(),
-                obs.world_key,
-                obs.story_scenario,
-                obs.active_choices,
-                nearby,
-                transcript,
-                social_context_summary
-            );
-
-            let vision_attached = obs
-                .screenshot_data_url
-                .as_deref()
-                .map(|s| !s.trim().is_empty())
-                .unwrap_or(false);
-            let user_content = if let Some(ref img_url) = obs.screenshot_data_url {
-                if !img_url.trim().is_empty() {
-                    json!([
-                        { "type": "text", "text": prompt_text },
-                        { "type": "image_url", "image_url": { "url": img_url } }
-                    ])
-                } else {
-                    json!(prompt_text)
-                }
-            } else {
-                json!(prompt_text)
-            };
-
+            let (messages, vision_attached) =
+                build_roleplay_messages(persona, obs, social_context_summary);
             let (parent_cont, cont_id) =
                 self.next_continuation_chain(&obs.session_id, &persona.persona_id);
             let mut body = json!({
@@ -407,10 +346,7 @@ impl IFlowRoleplayGateway for FlowGatewayClient {
                 "tool_choice": "auto",
                 "continuation_id": cont_id,
                 "kv_write_policy": "default",
-                "messages": [
-                    { "role": "system", "content": build_persona_system_prompt(persona, obs) },
-                    { "role": "user", "content": user_content }
-                ]
+                "messages": messages
             });
             if let Some(parent) = parent_cont {
                 body["parent_continuation_id"] = json!(parent);

@@ -137,6 +137,86 @@ pub(crate) fn build_persona_system_prompt(
     )
 }
 
+/// Builds an OpenAI/Anthropic-native multi-turn `messages[]` array for Modal `HEAV3NS-FLOW`:
+///   - `messages[0]`: Cache-stable `system` prompt (persona DNA + in-room chemistry)
+///   - `messages[1..k]`: Native `assistant` (this persona's prior lines) & `user` (companions' lines)
+///   - `messages[k+1]`: Live scene frame, `[BEAT]`, `[AFFECTIVE_STATE]`, `[OPEN_THREADS]`, `LUMI-MEMORY/1` + optional WebGL2 vision.
+pub(crate) fn build_roleplay_messages(
+    persona: &AgentPersona,
+    obs: &WorldObservation,
+    social_context_summary: &str,
+) -> (Vec<Value>, bool) {
+    let mut messages = Vec::with_capacity(12);
+    messages.push(json!({
+        "role": "system",
+        "content": build_persona_system_prompt(persona, obs)
+    }));
+
+    // Map recent witnessed dialogue into true first-person assistant/user turns
+    for m in obs.recent_chat.iter().rev().take(6).rev() {
+        let formatted = match &m.recipient_name {
+            Some(rec) => format!("[WHISPER {} -> {}]: {}", m.speaker_name, rec, m.text),
+            None => format!("[{} ({})]: {}", m.speaker_name, m.emotion, m.text),
+        };
+        if m.speaker_id == persona.persona_id {
+            messages.push(json!({ "role": "assistant", "content": formatted }));
+        } else {
+            messages.push(json!({ "role": "user", "content": formatted }));
+        }
+    }
+
+    let nearby: String = obs
+        .inhabitants
+        .iter()
+        .filter(|i| i.id != persona.persona_id)
+        .map(|i| {
+            format!(
+                "{} ({}, model={}, pose={}, emotion={}, x={:.0}, affinity={:.2})",
+                i.display_name,
+                i.class_title,
+                i.model_id,
+                i.active_pose,
+                i.emotion,
+                i.pos[0],
+                i.affinity_toward_self
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+
+    let prompt_text = format!(
+        "Scene: '{}' (Chapter {}, mood={}, world={})\nScenario: {}\nChoices: {:?}\nNearby inhabitants: [{}]\nSocial brief:\n{}\n\nRespond authentically in first-person via `perform_roleplay_turn`.",
+        obs.story_title,
+        obs.story_chapter,
+        obs.room_mood.as_str(),
+        obs.world_key,
+        obs.story_scenario,
+        obs.active_choices,
+        nearby,
+        social_context_summary
+    );
+
+    let vision_attached = obs
+        .screenshot_data_url
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    let user_content = if let Some(ref img_url) = obs.screenshot_data_url {
+        if !img_url.trim().is_empty() {
+            json!([
+                { "type": "text", "text": prompt_text },
+                { "type": "image_url", "image_url": { "url": img_url } }
+            ])
+        } else {
+            json!(prompt_text)
+        }
+    } else {
+        json!(prompt_text)
+    };
+    messages.push(json!({ "role": "user", "content": user_content }));
+    (messages, vision_attached)
+}
+
 /// Selects the most socially magnetic partner in the room (whisper partner > bonded partner > last speaker > nearest).
 fn pick_social_partner<'a>(
     persona: &'a AgentPersona,
@@ -223,12 +303,25 @@ pub(crate) fn synthesize_persona_turn(
         .cloned()
         .unwrap_or_else(|| "idle".to_string());
 
-    let sig_expr = persona
+    let beat = ConversationBeat::for_message_count(obs.recent_chat.len());
+    // Avoid catchphrase spam: drop a signature expression ~1 in 3 turns, using beat-matched natural openers otherwise!
+    let raw_sig = persona
         .speech_register
         .signature_expressions
-        .get(turn_idx % persona.speech_register.signature_expressions.len().max(1))
+        .get((turn_idx / 3) % persona.speech_register.signature_expressions.len().max(1))
         .map(String::as_str)
         .unwrap_or("Listen closely—");
+    let sig_expr = if turn_idx % 3 == 0 {
+        raw_sig
+    } else {
+        match beat {
+            ConversationBeat::OpeningWarmth => "Funny thing—",
+            ConversationBeat::CuriosityProbe => "Wait a second—",
+            ConversationBeat::SecretUndercurrent => "Keep your voice low—",
+            ConversationBeat::DramaticTwist => "Hold everything—",
+            ConversationBeat::ReflectiveBonding => "Looking back on tonight—",
+        }
+    };
     let topic_aff = persona
         .speech_register
         .topic_affinities
@@ -375,7 +468,6 @@ pub(crate) fn synthesize_persona_turn(
             )
         };
 
-    let beat = ConversationBeat::for_message_count(obs.recent_chat.len());
     let beat_flavor = match beat {
         ConversationBeat::OpeningWarmth => "as the lanterns settle",
         ConversationBeat::CuriosityProbe => "if we look a layer deeper",

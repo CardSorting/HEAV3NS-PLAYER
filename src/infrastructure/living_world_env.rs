@@ -20,7 +20,9 @@ use crate::infrastructure::living_world_analytics::{
     assemble_emergence_report, seed_pairwise_bonds_for_newcomer,
 };
 use crate::plumbing::crc32::now_ms;
-use crate::plumbing::emergence_math::{classify_relationship_label, compute_utterance_novelty};
+use crate::plumbing::emergence_math::{
+    classify_relationship_label, compute_relationship_delta, compute_utterance_novelty,
+};
 use crate::plumbing::roleplay_catalog::{
     evaluate_story_dice_roll, RoleplayMood, StoryTemplate,
 };
@@ -482,8 +484,8 @@ impl ILivingWorldEnv for LivingWorldSandboxEnv {
                     .map(|o| o.persona.display_name.clone())
                     .collect();
                 for other_name in nearby_names {
-                    let delta = if nov >= 0.45 { 0.08 } else { 0.03 };
-                    self.bump_relationship(&speaker_name, &other_name, delta, 0.05, clean);
+                    let (aff_d, trust_d) = compute_relationship_delta(emotion, nov, false, clean);
+                    self.bump_relationship(&speaker_name, &other_name, aff_d, trust_d, clean);
                 }
             }
         }
@@ -502,7 +504,8 @@ impl ILivingWorldEnv for LivingWorldSandboxEnv {
                     emotion.to_string(),
                     nov,
                 );
-                self.bump_relationship(&speaker_name, target, 0.12, 0.14, clean);
+                let (aff_d, trust_d) = compute_relationship_delta(emotion, nov, true, clean);
+                self.bump_relationship(&speaker_name, target, aff_d, trust_d, clean);
                 self.notable_moments.push(format!(
                     "tick {}: {} ({}) whispered privately to {}",
                     self.tick, speaker_name, speaker_model, target

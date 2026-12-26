@@ -12,7 +12,9 @@ use crate::domain::native_types::RoleplayPencilDraft;
 use crate::personas::factory::{CohortFactory, PersonaFactoryRegistry};
 use crate::plumbing::roleplay_catalog::builtin_story_templates;
 use crate::plumbing::world_atlas::plan_world_route;
-use crate::ui::cli_format::{print_persona_dossier, print_readable_scene_transcript};
+use crate::ui::cli_format::{
+    print_model_comparison_scorecard, print_persona_dossier, print_readable_scene_transcript,
+};
 use crate::ui::http_api::{build_router, ApiState};
 use crate::ui::mcp_server::run_mcp_stdio_server;
 use crate::ui::stdio_worker::run_stdio_worker;
@@ -438,6 +440,39 @@ pub async fn run_cli(args: Vec<String>) -> Result<i32, PlayerError> {
             print_persona_dossier(chosen, &summary, &memories);
             Ok(0)
         }
+        "compare" => {
+            let story = flag_value(&args, "--story")
+                .unwrap_or_else(|| "tpl_hamel_fountain".to_string());
+            let models_raw = flag_value(&args, "--models")
+                .unwrap_or_else(|| "claude-sonnet-4".to_string());
+            let rounds: u32 = flag_value(&args, "--rounds")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(8);
+            let data_dir = flag_value(&args, "--data-dir")
+                .unwrap_or_else(|| ".heav3ns-player-data/compare-cli".to_string());
+            let flow_cfg = build_flow_cfg(&args);
+            let default_model = flow_cfg.model.clone();
+            let contrast: Vec<String> = models_raw
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let mut stack =
+                build_harness_stack(&data_dir, RoleplayPosture::RoleplayActive, flow_cfg)?;
+            let mut world = build_living_world("cli-compare", &story)?;
+            let _ = spawn_cohort_preset(
+                &mut world,
+                "model_mirror_experiment",
+                &default_model,
+                &contrast,
+            )?;
+            let summary = stack
+                .harness
+                .run_social_scene(&mut world, rounds, 4, 1.0 / 60.0)
+                .await?;
+            print_model_comparison_scorecard(&summary);
+            Ok(0)
+        }
         "phases" => {
             let story = flag_value(&args, "--story")
                 .unwrap_or_else(|| "tpl_velder_shadows".to_string());
@@ -728,6 +763,7 @@ fn print_help() {
            heav3ns-player scene [--story tpl_courtyard_tea] [--cohort velder_mystery_salon|model_mirror_experiment|hearthfire_storytellers|all_eight_festival] [--personas aisha,raven,eve] [--models m1,m2,m3] [--rounds 6] [--say \"...\"] [--transcript]\n\
            heav3ns-player populate-room [--server-url http://127.0.0.1:8080] [--room-id <id>] [--story tpl_velder_shadows] [--cohort velder_mystery_salon] [--models m1,m2] [--rounds 6] [--leave-on-exit] [--transcript]\n\
            heav3ns-player dossier [--persona aisha|raven|eve|elesis] [--story tpl_velder_shadows] [--rounds 8]\n\
+           heav3ns-player compare [--models claude-sonnet-4] [--story tpl_hamel_fountain] [--rounds 8]\n\
            heav3ns-player personas | stories | silos | phases [--story tpl_velder_shadows] [--rounds 6]\n\
            heav3ns-player preview [--hero aisha] [--world ruben_village] [--say \"...\"] [--pose stargaze]\n\
            heav3ns-player legion [--hero aisha] [--story tpl_velder_shadows]\n\

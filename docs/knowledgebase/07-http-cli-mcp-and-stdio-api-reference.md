@@ -14,6 +14,7 @@ Complete operational surface for **HEAV3NS-PLAYER** across its CLI binary, 34-ro
 | `heav3ns-player scene` (alias `demo`) | Runs multi-persona emergent scene (`--story`, `--cohort`, `--personas`, `--models`, `--rounds`, `--posture`, `--say`, `--transcript`) |
 | `heav3ns-player populate-room` | Populates up to 4 live RP Room cast slots (`0..=3`, `RpRoomSlotOnly`) on `HEAV3NS-SERVER` (`--server-url`, `--room-id`, `--story`, `--cohort`, `--models`, `--rounds`, `--leave-on-exit`, `--transcript`) |
 | `heav3ns-player dossier` | Prints a human-readable Character Psychological & Behavioral Dossier (`--persona`, `--story`, `--rounds`) |
+| `heav3ns-player compare` | Runs a `model_mirror_experiment` and prints a side-by-side Cross-Model Behavioral Scorecard (`--models`, `--story`, `--rounds`) |
 | `heav3ns-player personas` | Prints JSON descriptors of all 8 hero factories, 4 cohort presets & blueprints |
 | `heav3ns-player stories` | Prints all 8 interactive `HEAV3NS-CLIENT` Story Templates |
 | `heav3ns-player silos` | Runs a multi-persona Velder scene and prints full cryptographic `SiloIsolationAuditReport` |
@@ -67,10 +68,10 @@ Complete operational surface for **HEAV3NS-PLAYER** across its CLI binary, 34-ro
 
 ---
 
-## 3. Native MCP JSON-RPC 2.0 Tools (`17` Tools · `src/ui/mcp_server.rs`)
+## 3. Native MCP JSON-RPC 2.0 Tools (`19` Tools · `src/ui/mcp_server.rs`)
 
 Protocol: `2024-11-05` (`initialize`, `ping`, `tools/list`, `tools/call`):
-1. `world_status` · 2. `list_personas_and_stories` · 3. `run_emergent_scene` · 4. `consult_social_legion` · 5. `preview_roleplay_draft` · 6. `plan_world_route` · 7. `roll_fate_dice` · 8. `verify_knc_social_wire` · 9. `set_roleplay_posture` · 10. `modal_warmup` · 11. `inspect_character_silos` · 12. `verify_silo_isolation` · 13. `query_character_context_pool` · 14. `govern_silo_containment` · 15. `auto_roll_narrative_phases` · 16. `world_chronicle_blackboard` · 17. `silo_disaster_recovery`.
+1. `world_status` · 2. `list_personas_and_stories` · 3. `run_emergent_scene` · 4. `consult_social_legion` · 5. `preview_roleplay_draft` · 6. `plan_world_route` · 7. `roll_fate_dice` · 8. `verify_knc_social_wire` · 9. `set_roleplay_posture` · 10. `modal_warmup` · 11. `inspect_character_silos` · 12. `verify_silo_isolation` · 13. `query_character_context_pool` · 14. `govern_silo_containment` · 15. `auto_roll_narrative_phases` · 16. `world_chronicle_blackboard` · 17. `silo_disaster_recovery` · 18. `inspect_persona_dossier` · 19. `set_zone_policy`.
 
 ---
 

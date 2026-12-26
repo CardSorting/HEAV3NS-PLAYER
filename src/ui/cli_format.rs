@@ -164,3 +164,36 @@ pub fn print_persona_dossier(
         }
     }
 }
+
+/// Prints a compact side-by-side Cross-Model Behavioral Scorecard (`heav3ns-player compare`).
+pub fn print_model_comparison_scorecard(summary: &SocialSceneSummary) {
+    let e = &summary.emergence;
+    println!("=== HEAV3NS-PLAYER CROSS-MODEL BEHAVIORAL SCORECARD ===");
+    println!(
+        "Experiment : {} ({}, mood={}) | Messages={} | Emergence={:.3}\n",
+        e.story_title, e.world_key, e.room_mood, e.total_messages, e.emergence_index
+    );
+    println!(
+        "{:<42} {:>5} {:>7} {:>6} {:>6} {:>7} {:>5}",
+        "MODEL", "TURNS", "NOVELTY", "VOCAB", "RECIP", "W/PUB", "EMOS"
+    );
+    println!("{}", "-".repeat(86));
+    for fp in e.model_fingerprints.values() {
+        println!(
+            "{:<42} {:>5} {:>7.2} {:>6.2} {:>6.2} {:>7.2} {:>5}",
+            fp.model_id.chars().take(42).collect::<String>(),
+            fp.total_turns,
+            fp.avg_novelty_score,
+            fp.vocabulary_richness,
+            fp.social_reciprocity_score,
+            fp.whisper_to_public_ratio,
+            fp.unique_emotions.len()
+        );
+    }
+    if !e.model_divergence_notes.is_empty() {
+        println!("\n--- Key Divergence Insights ---");
+        for note in &e.model_divergence_notes {
+            println!("  * {note}");
+        }
+    }
+}

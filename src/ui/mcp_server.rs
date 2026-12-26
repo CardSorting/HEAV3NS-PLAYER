@@ -195,6 +195,26 @@ pub fn mcp_tool_catalog() -> Vec<Value> {
                 }
             }
         }),
+        json!({
+            "name": "inspect_persona_dossier",
+            "description": "Return a character's full Psychological & Behavioral Dossier (PAD affective state, social energy, mood arc, active open threads, Stanford reflections, chemistry seeds, Soul Vault & GLXB v2 shard health).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "persona_id": { "type": "string", "default": "persona_aisha" }
+                }
+            }
+        }),
+        json!({
+            "name": "set_zone_policy",
+            "description": "Inspect or switch the active ZoneContainmentPolicy (`rp_room_slot_only` [default initial test] vs `peaceful_town_observatory`).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "policy": { "type": "string", "enum": ["rp_room_slot_only", "peaceful_town_observatory"] }
+                }
+            }
+        }),
     ]
 }
 
@@ -614,6 +634,49 @@ async fn dispatch_mcp_tool(
                     Ok(serde_json::to_value(rep).unwrap_or_else(|_| json!({})))
                 }
             }
+        }
+        "inspect_persona_dossier" => {
+            let pid = args
+                .get("persona_id")
+                .and_then(Value::as_str)
+                .unwrap_or("persona_aisha");
+            let (summary, memories) = harness.inspect_character_silo(pid)?;
+            let persona = harness.resolve_persona(pid, &summary.display_name);
+            let reflections: Vec<String> = memories
+                .iter()
+                .filter(|m| m.tier == crate::domain::silo_types::CharacterMemoryTier::SemanticSummary)
+                .map(|m| m.content.clone())
+                .collect();
+            Ok(json!({
+                "persona_id": pid,
+                "display_name": summary.display_name,
+                "hero_id": persona.hero_id,
+                "archetype": persona.archetype,
+                "model_id": summary.model_id,
+                "affective_state": summary.affective_state,
+                "open_threads": summary.open_threads,
+                "reflections": reflections,
+                "bond_seeds": persona.bond_seeds,
+                "isolation_tier": summary.isolation_tier,
+                "soul_integrity_verified": summary.soul_integrity_verified,
+                "chain_verified": summary.chain_verified,
+                "context_pool": summary.context_pool,
+            }))
+        }
+        "set_zone_policy" => {
+            if let Some(raw) = args.get("policy").and_then(Value::as_str) {
+                let policy = match raw.trim().to_ascii_lowercase().as_str() {
+                    "peaceful_town_observatory" | "town" => {
+                        crate::plumbing::rp_room_policy::ZoneContainmentPolicy::PeacefulTownObservatory
+                    }
+                    _ => crate::plumbing::rp_room_policy::ZoneContainmentPolicy::RpRoomSlotOnly,
+                };
+                harness.set_zone_policy(policy);
+            }
+            Ok(json!({
+                "zone_policy": harness.zone_policy(),
+                "is_rp_room_only": harness.zone_policy().is_rp_room_only(),
+            }))
         }
         other => Err(PlayerError::Validation(format!(
             "Unknown MCP tool '{other}'"

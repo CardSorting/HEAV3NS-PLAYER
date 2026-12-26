@@ -125,6 +125,46 @@ pub fn compute_social_reciprocity(utterances: &[String], inhabitant_names: &[Str
     ((interactive as f32) / (utterances.len() as f32)).clamp(0.0, 1.0)
 }
 
+/// Computes nuanced bidirectional `(affinity_delta, trust_delta)` for a social exchange so
+/// relationships can naturally develop warmth, co-conspirator candor, OR playful rivalry/friction
+/// rather than climbing monotonically upward.
+pub fn compute_relationship_delta(
+    emotion: &str,
+    novelty: f32,
+    is_whisper: bool,
+    text: &str,
+) -> (f32, f32) {
+    let low_emo = emotion.to_ascii_lowercase();
+    let low_txt = text.to_ascii_lowercase();
+    let has_friction = low_txt.contains("doubt")
+        || low_txt.contains("improbable")
+        || low_txt.contains("hiding")
+        || low_txt.contains("rival")
+        || low_txt.contains("disagree")
+        || low_txt.contains("truce")
+        || low_txt.contains("suspect");
+    let is_guarded = low_emo.contains("guarded")
+        || low_emo.contains("deadpan")
+        || low_emo.contains("watchful")
+        || low_emo.contains("analytical");
+
+    if is_whisper {
+        let aff = if has_friction { 0.04 } else { 0.11 };
+        let trust = if novelty >= 0.40 { 0.14 } else { 0.09 };
+        return (aff, trust);
+    }
+    if has_friction && is_guarded {
+        // Creative friction: affinity cools slightly while candid debate can still build respect/trust!
+        return (-0.05, 0.04);
+    }
+    if has_friction {
+        return (-0.02, 0.05);
+    }
+    let aff = if novelty >= 0.45 { 0.08 } else { 0.03 };
+    let trust = if is_guarded { 0.03 } else { 0.06 };
+    (aff, trust)
+}
+
 /// Synthesizes human-readable cross-model behavioral divergence insights from per-model stats:
 /// `(model_id, avg_novelty, vocab_richness, whisper_to_public_ratio, unique_emotions_count)`.
 pub fn synthesize_model_divergence_notes(
