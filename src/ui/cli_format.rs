@@ -197,3 +197,13 @@ pub fn print_model_comparison_scorecard(summary: &SocialSceneSummary) {
         }
     }
 }
+
+/// Prints the complete self-documenting HTTP route catalog (`heav3ns-player routes`).
+pub fn print_routes_catalog(routes: &[(&str, &str, &str)]) {
+    println!("=== HEAV3NS-PLAYER HTTP CONTROL PLANE ROUTES ({}) ===", routes.len());
+    println!("{:<10} {:<52} {}", "METHOD", "PATH", "DESCRIPTION");
+    println!("{}", "-".repeat(102));
+    for (method, path, desc) in routes {
+        println!("{:<10} {:<52} {}", method, path, desc);
+    }
+}

@@ -14,16 +14,17 @@ use crate::plumbing::roleplay_catalog::builtin_story_templates;
 use crate::plumbing::world_atlas::plan_world_route;
 use crate::ui::cli_format::{
     print_model_comparison_scorecard, print_persona_dossier, print_readable_scene_transcript,
+    print_routes_catalog,
 };
-use crate::ui::http_api::{build_router, ApiState};
+use crate::ui::cli_observatory::run_populate_room_cmd;
+use crate::ui::http_api::{build_router, route_catalog_entries, ApiState};
 use crate::ui::mcp_server::run_mcp_stdio_server;
 use crate::ui::stdio_worker::run_stdio_worker;
 use crate::{
     audit_binary_wal, build_flow_gateway, build_harness_stack, build_living_world, is_modal_url,
     run_default_flight_suite, run_preflight_doctor, spawn_cohort_preset, spawn_local_flow_silo,
-    spawn_persona_cohort, verify_knc_social_wire, FlowGatewayConfig, HeavensServerRpRoomClient,
-    ServerRpRoomConfig, ZoneContainmentPolicy, DEFAULT_FLOW_BINARY_PATH,
-    DEFAULT_HEAV3NS_SERVER_URL, DEFAULT_MODAL_MODEL, RP_ROOM_MAX_SLOTS,
+    spawn_persona_cohort, verify_knc_social_wire, FlowGatewayConfig, DEFAULT_FLOW_BINARY_PATH,
+    DEFAULT_MODAL_MODEL,
 };
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -179,109 +180,10 @@ pub async fn run_cli(args: Vec<String>) -> Result<i32, PlayerError> {
             }
             Ok(0)
         }
-        "populate-room" => {
-            let server_url = flag_value(&args, "--server-url")
-                .unwrap_or_else(|| DEFAULT_HEAV3NS_SERVER_URL.to_string());
-            let existing_room_id = flag_value(&args, "--room-id");
-            let story_key = flag_value(&args, "--story")
-                .unwrap_or_else(|| "tpl_velder_shadows".to_string());
-            let cohort_preset = flag_value(&args, "--cohort")
-                .unwrap_or_else(|| "velder_mystery_salon".to_string());
-            let models_raw = flag_value(&args, "--models").unwrap_or_default();
-            let rounds: u32 = flag_value(&args, "--rounds")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(6);
-            let leave_on_exit = args.iter().any(|a| a == "--leave-on-exit");
-            let data_dir = flag_value(&args, "--data-dir")
-                .unwrap_or_else(|| ".heav3ns-player-data/rp-room".to_string());
-
-            let flow_cfg = build_flow_cfg(&args);
-            let default_model = flow_cfg.model.clone();
-            let model_list: Vec<String> = models_raw
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-
-            let mut stack =
-                build_harness_stack(&data_dir, RoleplayPosture::RoleplayActive, flow_cfg)?;
-            stack
-                .harness
-                .set_zone_policy(ZoneContainmentPolicy::RpRoomSlotOnly);
-            let mut world = build_living_world("rp-room-pop", &story_key)?;
-            let mut cast =
-                spawn_cohort_preset(&mut world, &cohort_preset, &default_model, &model_list)?;
-            cast.truncate(RP_ROOM_MAX_SLOTS);
-
-            let story = crate::plumbing::roleplay_catalog::find_story_template(&story_key);
-            let rp_client = HeavensServerRpRoomClient::new(ServerRpRoomConfig {
-                base_url: server_url,
-                zone_policy: ZoneContainmentPolicy::RpRoomSlotOnly,
-                timeout_ms: 4_000,
-            })?;
-            let mut report = rp_client
-                .populate_rp_room_with_personas(&cast, &story, existing_room_id.as_deref())
-                .await?;
-
-            let summary = stack
-                .harness
-                .run_social_scene(&mut world, rounds, 4, 1.0 / 60.0)
-                .await?;
-            for msg in &summary.emergence.transcript {
-                if msg.channel == crate::domain::persona_types::ChatChannelKind::PrivateWhisper {
-                    continue; // Never leak private whispers to public room chronicle!
-                }
-                if let Some(sess) = report
-                    .populated_slots
-                    .iter()
-                    .find(|s| s.persona_id == msg.speaker_id)
-                {
-                    let kind = match msg.channel {
-                        crate::domain::persona_types::ChatChannelKind::FateDice => "dice",
-                        crate::domain::persona_types::ChatChannelKind::StoryChoice => "choice",
-                        crate::domain::persona_types::ChatChannelKind::SystemNarration => "narration",
-                        _ => "dialogue",
-                    };
-                    if rp_client
-                        .append_rp_chronicle(
-                            &sess.bearer_token,
-                            &report.room.room_id,
-                            &msg.speaker_name,
-                            kind,
-                            &msg.text,
-                        )
-                        .await
-                        .is_ok()
-                    {
-                        report.chronicles_posted += 1;
-                    }
-                }
-            }
-            if leave_on_exit {
-                for sess in &report.populated_slots {
-                    let _ = rp_client
-                        .leave_rp_room(&sess.bearer_token, &report.room.room_id)
-                        .await;
-                }
-            }
-            if args.iter().any(|a| a == "--transcript") {
-                println!(
-                    "Populated RP Room {} ({}) on {} [policy={:?}] — {} slots occupied, {} chronicle entries posted",
-                    report.room.room_code,
-                    report.room.room_id,
-                    report.server_url,
-                    report.zone_policy,
-                    report.populated_slots.len(),
-                    report.chronicles_posted
-                );
-                print_readable_scene_transcript(&summary);
-            } else {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&report)
-                        .map_err(|e| PlayerError::Validation(e.to_string()))?
-                );
-            }
+        "populate-room" => run_populate_room_cmd(&args, build_flow_cfg(&args), flag_value).await,
+        "routes" => {
+            let entries = route_catalog_entries();
+            print_routes_catalog(&entries);
             Ok(0)
         }
         "preview" => {
@@ -764,6 +666,7 @@ fn print_help() {
            heav3ns-player populate-room [--server-url http://127.0.0.1:8080] [--room-id <id>] [--story tpl_velder_shadows] [--cohort velder_mystery_salon] [--models m1,m2] [--rounds 6] [--leave-on-exit] [--transcript]\n\
            heav3ns-player dossier [--persona aisha|raven|eve|elesis] [--story tpl_velder_shadows] [--rounds 8]\n\
            heav3ns-player compare [--models claude-sonnet-4] [--story tpl_hamel_fountain] [--rounds 8]\n\
+           heav3ns-player routes\n\
            heav3ns-player personas | stories | silos | phases [--story tpl_velder_shadows] [--rounds 6]\n\
            heav3ns-player preview [--hero aisha] [--world ruben_village] [--say \"...\"] [--pose stargaze]\n\
            heav3ns-player legion [--hero aisha] [--story tpl_velder_shadows]\n\

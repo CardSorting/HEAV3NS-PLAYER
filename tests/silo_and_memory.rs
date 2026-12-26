@@ -989,3 +989,120 @@ async fn test_long_lived_pad_affect_open_threads_reflections_and_dossier_endpoin
     assert!(v["open_threads"].is_array());
     assert_eq!(v["soul_integrity_verified"], true);
 }
+
+#[tokio::test]
+async fn test_jsonb_bak_self_heal_and_http_routes_zone_policy() {
+    use heav3ns_player::core::social_legion::consult_social_legion_in_zone;
+    use heav3ns_player::domain::harness_types::SocialStance;
+    use heav3ns_player::plumbing::rp_room_policy::ZoneContainmentPolicy;
+    use http_body_util::BodyExt;
+
+    let tmp = TempDir::new().expect("tempdir");
+    // 1. Write 2 chronicle events so `world_chronicle.jsonb` AND `world_chronicle.jsonb.bak` exist
+    {
+        let stack = build_harness_stack(
+            tmp.path(),
+            RoleplayPosture::RoleplayActive,
+            offline_flow_cfg(),
+        )
+        .expect("stack");
+        let _ = stack
+            .harness
+            .post_chronicle_event(
+                "persona_aisha",
+                "velder_village",
+                "town_lore",
+                "First Bell",
+                "Velder lanterns glow.",
+            )
+            .expect("ev1");
+        let _ = stack
+            .harness
+            .post_chronicle_event(
+                "persona_raven",
+                "velder_village",
+                "town_lore",
+                "Second Bell",
+                "Velder courier arrived.",
+            )
+            .expect("ev2");
+    }
+
+    // Corrupt primary `world_chronicle.jsonb` — restart MUST quarantine it and self-heal from `.jsonb.bak`!
+    let chron_path = tmp.path().join("silos").join("world_chronicle.jsonb");
+    std::fs::write(&chron_path, b"CORRUPTED_MID_POWER_CUT_BYTES").expect("corrupt primary");
+    let stack2 = build_harness_stack(
+        tmp.path(),
+        RoleplayPosture::RoleplayActive,
+        offline_flow_cfg(),
+    )
+    .expect("stack2");
+    assert!(
+        !stack2.harness.list_chronicle_entries().is_empty(),
+        "Expected automatic self-heal from world_chronicle.jsonb.bak!"
+    );
+
+    // 2. Social Legion under RpRoomSlotOnly never recommends PortalTravel even near a portal
+    let mut world = build_living_world("legion-rp-only", "tpl_velder_shadows").expect("world");
+    let cast = spawn_persona_cohort(
+        &mut world,
+        &[("aisha".to_string(), None)],
+        DEFAULT_MODAL_MODEL,
+    )
+    .expect("spawn");
+    let mut obs = world.observe_as(&cast[0].persona_id).expect("obs");
+    obs.nearby_portal_target = Some("hamel_village".to_string());
+    let brief = consult_social_legion_in_zone(&obs, ZoneContainmentPolicy::RpRoomSlotOnly);
+    assert!(
+        brief
+            .specialist_insights
+            .iter()
+            .all(|s| s.recommended_stance != SocialStance::PortalTravel
+                && s.recommended_stance != SocialStance::WanderExplore),
+        "RpRoomSlotOnly legion must never recommend PortalTravel or WanderExplore: {:?}",
+        brief.specialist_insights
+    );
+
+    // 3. Verify GET /v1/player/routes and GET/POST /v1/player/zone-policy
+    let state = ApiState {
+        harness: Arc::new(Mutex::new(stack2.harness)),
+        flow: Arc::clone(&stack2.flow) as Arc<dyn IFlowRoleplayGateway>,
+        micro: Arc::clone(&stack2.micro) as Arc<dyn IMicroSpatialSubstrate>,
+        silos: Arc::clone(&stack2.silos) as Arc<dyn IPersonaSiloPool>,
+        chronicle: Arc::clone(&stack2.chronicle) as Arc<dyn IWorldChronicleBlackboard>,
+        refresh_in_flight: Arc::new(AtomicBool::new(false)),
+    };
+    let app = build_router(state);
+
+    let r_routes = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/v1/player/routes")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(r_routes.status(), StatusCode::OK);
+    let r_bytes = r_routes.into_body().collect().await.expect("b").to_bytes();
+    let rv: serde_json::Value = serde_json::from_slice(&r_bytes).expect("json");
+    assert!(rv["count"].as_u64().unwrap_or(0) >= 20);
+
+    let r_pol = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/v1/player/zone-policy")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(r_pol.status(), StatusCode::OK);
+    let p_bytes = r_pol.into_body().collect().await.expect("b").to_bytes();
+    let pv: serde_json::Value = serde_json::from_slice(&p_bytes).expect("json");
+    assert_eq!(pv["is_rp_room_only"], true);
+}

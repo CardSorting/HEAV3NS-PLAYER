@@ -23,7 +23,9 @@ use crate::infrastructure::character_silo_state::{
 };
 use crate::infrastructure::persona_context_pool::PersonaContextPool;
 use crate::infrastructure::silo_dr_vault::SiloDrVault;
-use crate::plumbing::crc32::now_ms;
+use crate::infrastructure::silo_pool_support::{
+    read_jsonb_with_bak_self_heal, write_atomic_jsonb_with_bak,
+};
 use crate::plumbing::silo_memory_math::{
     compute_event_salience, inspect_and_sanitize_memory_text, memory_tokens,
 };
@@ -73,13 +75,8 @@ impl PersonaSiloPool {
             dr_vault: SiloDrVault::open_persistent(&data_dir)?,
             store_path: Some(path.clone()),
         };
-        if path.exists() {
-            if let Ok(bytes) = fs::read(&path) {
-                match decode_jsonb_or_json::<PersistedSiloPoolSnapshot>(&bytes) {
-                    Ok(snap) => { pool.inner.lock().load_snapshot(snap); }
-                    Err(_) => { let _ = fs::rename(&path, path.with_extension(format!("jsonb.corrupt.{}", now_ms()))); }
-                }
-            }
+        if let Some(snap) = read_jsonb_with_bak_self_heal::<PersistedSiloPoolSnapshot>(&path) {
+            pool.inner.lock().load_snapshot(snap);
         }
         Ok(pool)
     }
@@ -773,12 +770,7 @@ impl IPersonaSiloPool for PersonaSiloPool {
         let Some(ref path) = self.store_path else {
             return Ok(0);
         };
-        let bytes = self.snapshot_all_silos_bytes()?;
-        let tmp = path.with_extension(format!("jsonb.tmp.{}", now_ms()));
-        fs::write(&tmp, &bytes)
-            .map_err(|e| PlayerError::StorageIo(format!("write silo tmp failed: {e}")))?;
-        fs::rename(&tmp, path)
-            .map_err(|e| PlayerError::StorageIo(format!("atomic rename silo failed: {e}")))?;
-        Ok(bytes.len())
+        let snap = self.inner.lock().to_snapshot();
+        write_atomic_jsonb_with_bak(path, &snap, "silo")
     }
 }

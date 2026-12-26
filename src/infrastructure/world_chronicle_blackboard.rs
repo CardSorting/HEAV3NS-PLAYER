@@ -10,9 +10,11 @@
 use crate::domain::chronicle_types::{WorldChronicleDelta, WorldChronicleEntry};
 use crate::domain::errors::PlayerError;
 use crate::domain::interfaces::IWorldChronicleBlackboard;
+use crate::infrastructure::silo_pool_support::{
+    read_jsonb_with_bak_self_heal, write_atomic_jsonb_with_bak,
+};
 use crate::plumbing::crc32::now_ms;
 use crate::plumbing::silo_memory_math::inspect_and_sanitize_memory_text;
-use meow_joy::plumbing::jsonb::{decode_jsonb_or_json, encode_jsonb_document};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -45,14 +47,7 @@ impl WorldChronicleBlackboard {
         fs::create_dir_all(&dir)
             .map_err(|e| PlayerError::StorageIo(format!("create chronicle dir failed: {e}")))?;
         let path = dir.join(CHRONICLE_FILENAME);
-        let initial = if path.exists() {
-            fs::read(&path)
-                .ok()
-                .and_then(|b| decode_jsonb_or_json::<PersistedChronicle>(&b).ok())
-                .unwrap_or_default()
-        } else {
-            PersistedChronicle::default()
-        };
+        let initial = read_jsonb_with_bak_self_heal::<PersistedChronicle>(&path).unwrap_or_default();
         Ok(Self {
             state: Mutex::new(initial),
             store_path: Some(path),
@@ -63,13 +58,7 @@ impl WorldChronicleBlackboard {
         let Some(ref path) = self.store_path else {
             return Ok(());
         };
-        let (bytes, _) = encode_jsonb_document(snap)
-            .map_err(|e| PlayerError::StorageIo(format!("chronicle JSONB encode failed: {e}")))?;
-        let tmp = path.with_extension(format!("jsonb.tmp.{}", now_ms()));
-        fs::write(&tmp, &bytes)
-            .map_err(|e| PlayerError::StorageIo(format!("chronicle tmp write failed: {e}")))?;
-        fs::rename(&tmp, path)
-            .map_err(|e| PlayerError::StorageIo(format!("chronicle rename failed: {e}")))?;
+        let _ = write_atomic_jsonb_with_bak(path, snap, "chronicle")?;
         Ok(())
     }
 }

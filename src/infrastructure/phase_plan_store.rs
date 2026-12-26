@@ -5,8 +5,9 @@
 use crate::domain::errors::PlayerError;
 use crate::domain::interfaces::INarrativePhaseStore;
 use crate::domain::narrative_phase_types::NarrativePhasePlan;
-use crate::plumbing::crc32::now_ms;
-use meow_joy::plumbing::jsonb::{decode_jsonb_or_json, encode_jsonb_document};
+use crate::infrastructure::silo_pool_support::{
+    read_jsonb_with_bak_self_heal, write_atomic_jsonb_with_bak,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -34,28 +35,14 @@ impl FileNarrativePhaseStore {
 impl INarrativePhaseStore for FileNarrativePhaseStore {
     fn load_plan(&self) -> Option<NarrativePhasePlan> {
         let path = self.path.as_ref()?;
-        let bytes = fs::read(path).ok()?;
-        match decode_jsonb_or_json::<NarrativePhasePlan>(&bytes) {
-            Ok(plan) => Some(plan),
-            Err(_) => {
-                let q = path.with_extension(format!("jsonb.corrupt.{}", now_ms()));
-                let _ = fs::rename(path, q);
-                None
-            }
-        }
+        read_jsonb_with_bak_self_heal::<NarrativePhasePlan>(path)
     }
 
     fn save_plan(&self, plan: &NarrativePhasePlan) -> Result<(), PlayerError> {
         let Some(ref path) = self.path else {
             return Ok(());
         };
-        let (bytes, _) = encode_jsonb_document(plan)
-            .map_err(|e| PlayerError::StorageIo(format!("phase plan JSONB encode failed: {e}")))?;
-        let tmp = path.with_extension(format!("jsonb.tmp.{}", now_ms()));
-        fs::write(&tmp, &bytes)
-            .map_err(|e| PlayerError::StorageIo(format!("phase plan tmp write failed: {e}")))?;
-        fs::rename(&tmp, path)
-            .map_err(|e| PlayerError::StorageIo(format!("phase plan rename failed: {e}")))?;
+        let _ = write_atomic_jsonb_with_bak(path, plan, "phase plan")?;
         Ok(())
     }
 }

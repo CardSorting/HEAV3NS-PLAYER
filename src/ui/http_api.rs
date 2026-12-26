@@ -88,6 +88,11 @@ pub struct OverrideRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ZonePolicyRequest {
+    pub policy: crate::plumbing::rp_room_policy::ZoneContainmentPolicy,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct SpatialUiPayload {
     pub observation: WorldObservation,
     pub request: SpatialUiRequest,
@@ -168,11 +173,47 @@ fn default_ticks_per_round() -> u32 {
     6
 }
 
+pub fn route_catalog_entries() -> Vec<(&'static str, &'static str, &'static str)> {
+    vec![
+        ("GET", "/healthz", "Liveness probe"),
+        ("GET", "/metrics", "Prometheus 0.0.4 metrics exposition"),
+        ("GET", "/v1/player/routes", "Self-documenting HTTP route catalog"),
+        ("GET", "/v1/player/state", "Live posture, override latch, directive & counters"),
+        ("GET/POST", "/v1/player/zone-policy", "Inspect or switch ZoneContainmentPolicy (rp_room_slot_only vs peaceful_town_observatory)"),
+        ("GET/POST", "/v1/player/personas", "List active personas or register custom AgentPersona"),
+        ("GET", "/v1/player/personas/factories", "List hero factories & cohort presets"),
+        ("POST", "/v1/player/personas/spawn", "Spawn persona from factory with overrides"),
+        ("GET", "/v1/player/silos", "List all character cognitive silo summaries"),
+        ("POST", "/v1/player/silos/verify", "Cryptographic SHA-256 chain, GLXB v2, Soul Vault & zero-leak audit"),
+        ("POST", "/v1/player/silos/dr/{snapshot,scrub,recover}", "Arbiter SHA-256 Disaster Recovery over silos"),
+        ("GET", "/v1/player/silos/:persona_id", "Inspect private LUMI-MEMORY/1 silo records"),
+        ("GET", "/v1/player/silos/:persona_id/dossier", "Character Psychological & Behavioral Dossier (PAD, threads, reflections)"),
+        ("POST", "/v1/player/silos/:persona_id/{memory,consolidate}", "Guarded memory write or Stanford reflection consolidation"),
+        ("GET/POST", "/v1/player/silos/:persona_id/pool{,/query,/sweep}", "8-shard GLXB v2 compressed context pool inspection, recall & sweep"),
+        ("POST", "/v1/player/silos/:persona_id/{quarantine,release}", "5-tier Padded Room containment escalation & audited release"),
+        ("GET/POST", "/v1/player/chronicle", "Strictly-public WorldChronicleBlackboard read/post"),
+        ("GET/POST", "/v1/player/phases{,/advance}", "Auto-Rolling Narrative Phases & Milestones"),
+        ("GET/POST", "/v1/player/{flow-status,modal-warmup}", "Modal HEAV3NS-FLOW health & RTX PRO 6000 wakeup"),
+        ("GET", "/v1/player/world-route", "15-world Elrios atlas route planner"),
+        ("POST", "/v1/player/{tick,roleplay/turn,scene}", "60 Hz reflex tick, single RP turn & multi-persona scene runner"),
+        ("POST", "/v1/player/{legion,preview-draft}", "4-Scout Social Legion & Pencil-First draft preview"),
+        ("POST", "/v1/player/{posture,override}", "5-stop RoleplayPosture dial & 0ms Human Override latch"),
+        ("POST", "/v1/player/spatial-ui{,/batch}", "Outcome-verified Spatial UI single & batch settlement"),
+        ("POST", "/v1/player/rewind{,/restore}", "Atomic RWND world+silo SHA-256 time-machine rewind"),
+        ("POST", "/v1/player/knc/verify", "Native elsword-client-core KNC social wire check"),
+    ]
+}
+
 pub fn build_router(state: ApiState) -> Router {
     Router::new()
         .route("/healthz", get(handle_healthz))
         .route("/metrics", get(handle_metrics))
+        .route("/v1/player/routes", get(handle_routes))
         .route("/v1/player/state", get(handle_state))
+        .route(
+            "/v1/player/zone-policy",
+            get(handle_get_zone_policy).post(handle_set_zone_policy),
+        )
         .route("/v1/player/personas", get(handle_list_personas).post(handle_register_persona))
         .route("/v1/player/personas/factories", get(handle_list_persona_factories))
         .route("/v1/player/personas/spawn", post(handle_spawn_persona_from_factory))
@@ -217,6 +258,39 @@ async fn handle_healthz() -> impl IntoResponse {
         "service": "heav3ns-player",
         "mode": "roleplay_emergence_observatory",
         "version": env!("CARGO_PKG_VERSION")
+    }))
+}
+
+async fn handle_routes() -> impl IntoResponse {
+    let routes: Vec<_> = route_catalog_entries()
+        .into_iter()
+        .map(|(method, path, desc)| json!({ "method": method, "path": path, "description": desc }))
+        .collect();
+    Json(json!({
+        "service": "heav3ns-player",
+        "version": env!("CARGO_PKG_VERSION"),
+        "count": routes.len(),
+        "routes": routes,
+    }))
+}
+
+async fn handle_get_zone_policy(State(state): State<ApiState>) -> impl IntoResponse {
+    let h = state.harness.lock().await;
+    Json(json!({
+        "zone_policy": h.zone_policy(),
+        "is_rp_room_only": h.zone_policy().is_rp_room_only(),
+    }))
+}
+
+async fn handle_set_zone_policy(
+    State(state): State<ApiState>,
+    Json(req): Json<ZonePolicyRequest>,
+) -> impl IntoResponse {
+    let mut h = state.harness.lock().await;
+    h.set_zone_policy(req.policy);
+    Json(json!({
+        "zone_policy": h.zone_policy(),
+        "is_rp_room_only": h.zone_policy().is_rp_room_only(),
     }))
 }
 
