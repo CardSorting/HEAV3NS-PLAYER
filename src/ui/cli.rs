@@ -12,11 +12,11 @@ use crate::domain::native_types::RoleplayPencilDraft;
 use crate::personas::factory::{CohortFactory, PersonaFactoryRegistry};
 use crate::plumbing::roleplay_catalog::builtin_story_templates;
 use crate::plumbing::world_atlas::plan_world_route;
-use crate::ui::cli_format::{
-    print_model_comparison_scorecard, print_persona_dossier, print_readable_scene_transcript,
-    print_routes_catalog,
+use crate::ui::cli_format::{print_readable_scene_transcript, print_routes_catalog};
+use crate::ui::cli_observatory::{
+    run_compare_cmd, run_dossier_cmd, run_populate_room_cmd, run_status_cmd,
+    suggest_similar_command,
 };
-use crate::ui::cli_observatory::run_populate_room_cmd;
 use crate::ui::http_api::{build_router, route_catalog_entries, ApiState};
 use crate::ui::mcp_server::run_mcp_stdio_server;
 use crate::ui::stdio_worker::run_stdio_worker;
@@ -44,6 +44,7 @@ pub async fn run_cli(args: Vec<String>) -> Result<i32, PlayerError> {
             println!("heav3ns-player {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
+        "status" => run_status_cmd(&args, build_flow_cfg(&args), flag_value).await,
         "doctor" => {
             let data_dir = flag_value(&args, "--data-dir")
                 .unwrap_or_else(|| ".heav3ns-player-data/doctor".to_string());
@@ -304,77 +305,8 @@ pub async fn run_cli(args: Vec<String>) -> Result<i32, PlayerError> {
                 1
             })
         }
-        "dossier" => {
-            let target_hero = flag_value(&args, "--persona")
-                .or_else(|| flag_value(&args, "--hero"))
-                .unwrap_or_else(|| "aisha".to_string());
-            let story = flag_value(&args, "--story")
-                .unwrap_or_else(|| "tpl_velder_shadows".to_string());
-            let rounds: u32 = flag_value(&args, "--rounds")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(8);
-            let data_dir = flag_value(&args, "--data-dir")
-                .unwrap_or_else(|| ".heav3ns-player-data/dossier-cli".to_string());
-            let flow_cfg = build_flow_cfg(&args);
-            let default_model = flow_cfg.model.clone();
-            let mut stack =
-                build_harness_stack(&data_dir, RoleplayPosture::RoleplayActive, flow_cfg)?;
-            let mut world = build_living_world("cli-dossier", &story)?;
-            let cast = spawn_cohort_preset(
-                &mut world,
-                "velder_mystery_salon",
-                &default_model,
-                &["claude-sonnet-4".to_string(), "gpt-4o".to_string()],
-            )?;
-            let _ = stack
-                .harness
-                .run_social_scene(&mut world, rounds, 4, 1.0 / 60.0)
-                .await?;
-            let chosen = cast
-                .iter()
-                .find(|p| {
-                    p.hero_id.eq_ignore_ascii_case(&target_hero)
-                        || p.persona_id.eq_ignore_ascii_case(&target_hero)
-                        || p.display_name.eq_ignore_ascii_case(&target_hero)
-                })
-                .unwrap_or(&cast[0]);
-            let (summary, memories) = stack.harness.inspect_character_silo(&chosen.persona_id)?;
-            print_persona_dossier(chosen, &summary, &memories);
-            Ok(0)
-        }
-        "compare" => {
-            let story = flag_value(&args, "--story")
-                .unwrap_or_else(|| "tpl_hamel_fountain".to_string());
-            let models_raw = flag_value(&args, "--models")
-                .unwrap_or_else(|| "claude-sonnet-4".to_string());
-            let rounds: u32 = flag_value(&args, "--rounds")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(8);
-            let data_dir = flag_value(&args, "--data-dir")
-                .unwrap_or_else(|| ".heav3ns-player-data/compare-cli".to_string());
-            let flow_cfg = build_flow_cfg(&args);
-            let default_model = flow_cfg.model.clone();
-            let contrast: Vec<String> = models_raw
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-            let mut stack =
-                build_harness_stack(&data_dir, RoleplayPosture::RoleplayActive, flow_cfg)?;
-            let mut world = build_living_world("cli-compare", &story)?;
-            let _ = spawn_cohort_preset(
-                &mut world,
-                "model_mirror_experiment",
-                &default_model,
-                &contrast,
-            )?;
-            let summary = stack
-                .harness
-                .run_social_scene(&mut world, rounds, 4, 1.0 / 60.0)
-                .await?;
-            print_model_comparison_scorecard(&summary);
-            Ok(0)
-        }
+        "dossier" => run_dossier_cmd(&args, build_flow_cfg(&args), flag_value).await,
+        "compare" => run_compare_cmd(&args, build_flow_cfg(&args), flag_value).await,
         "phases" => {
             let story = flag_value(&args, "--story")
                 .unwrap_or_else(|| "tpl_velder_shadows".to_string());
@@ -596,9 +528,14 @@ pub async fn run_cli(args: Vec<String>) -> Result<i32, PlayerError> {
             println!("     node bridge/heav3ns-player-bridge.mjs --cdp-port 9222 --player-url http://127.0.0.1:8095 --persona aisha --hz 20 --vision-hz 0.5 --hud");
             Ok(0)
         }
-        other => Err(PlayerError::Validation(format!(
-            "Unknown command '{other}'. Run `heav3ns-player --help`."
-        ))),
+        other => {
+            let hint = suggest_similar_command(other)
+                .map(|s| format!(" Did you mean `{s}`?"))
+                .unwrap_or_default();
+            Err(PlayerError::Validation(format!(
+                "Unknown command '{other}'.{hint} Run `heav3ns-player --help`."
+            )))
+        }
     }
 }
 
@@ -656,28 +593,42 @@ async fn shutdown_signal() {
 
 fn print_help() {
     println!(
-        "HEAV3NS-PLAYER v{} — Emergent Roleplay, Persona & Living World Inhabitation Harness for HEAV3NS-CLIENT\n\
-         Primary AI Gateway: Modal HEAV3NS-FLOW (default model: {DEFAULT_MODAL_MODEL})\n\
-         Methodologies     : HEAV3NS-MICRO (4-Scout Social Legion, Pencil Preview, CUA Settlement, SHA-256 Rewind, Hysteresis KV, Native MCP)\n\n\
-         USAGE:\n\
-           heav3ns-player doctor [--modal-url <https://...modal.run>]\n\
-           heav3ns-player flight [--data-dir <path>] [--modal-url <url>]\n\
-           heav3ns-player scene [--story tpl_courtyard_tea] [--cohort velder_mystery_salon|model_mirror_experiment|hearthfire_storytellers|all_eight_festival] [--personas aisha,raven,eve] [--models m1,m2,m3] [--rounds 6] [--say \"...\"] [--transcript]\n\
-           heav3ns-player populate-room [--server-url http://127.0.0.1:8080] [--room-id <id>] [--story tpl_velder_shadows] [--cohort velder_mystery_salon] [--models m1,m2] [--rounds 6] [--leave-on-exit] [--transcript]\n\
-           heav3ns-player dossier [--persona aisha|raven|eve|elesis] [--story tpl_velder_shadows] [--rounds 8]\n\
-           heav3ns-player compare [--models claude-sonnet-4] [--story tpl_hamel_fountain] [--rounds 8]\n\
-           heav3ns-player routes\n\
-           heav3ns-player personas | stories | silos | phases [--story tpl_velder_shadows] [--rounds 6]\n\
-           heav3ns-player preview [--hero aisha] [--world ruben_village] [--say \"...\"] [--pose stargaze]\n\
-           heav3ns-player legion [--hero aisha] [--story tpl_velder_shadows]\n\
-           heav3ns-player route --from ruben_village --to hamel_village\n\
-           heav3ns-player knc-check\n\
-           heav3ns-player modal-status | modal-warmup [--modal-url <url>]\n\
-           heav3ns-player bench [--scenes 4] [--rounds 6]\n\
-           heav3ns-player serve [--addr 127.0.0.1:8095] [--modal-url <url>] [--warmup-modal] [--spawn-flow]\n\
-           heav3ns-player mcp | stdio [--modal-url <url>]\n\
-           heav3ns-player audit [--data-dir <path>]\n\
-           heav3ns-player bridge-info",
+        "HEAV3NS-PLAYER v{} — Emergent Roleplay, Persona & Living World Observatory for HEAV3NS-CLIENT\n\
+         Primary AI Gateway : Modal HEAV3NS-FLOW (default: {DEFAULT_MODAL_MODEL})\n\
+         Default Policy     : RpRoomSlotOnly (4 RP Cast Slots · Zero Combat · 0ms Human Override)\n\n\
+         OBSERVATORY & SCENES:\n\
+           status         At-a-glance gateway, cast, and binary WAL workspace dashboard\n\
+           scene          Run an emergent multi-persona scene (--story, --cohort, --personas, --models, --rounds, --say, --transcript)\n\
+           dossier        Inspect a hero's live PAD affect, threads, reflections & bonds (--persona, --cohort, --story, --rounds)\n\
+           compare        Run a side-by-side Model-Mirror behavioral scorecard (--models, --story, --rounds)\n\
+           populate-room  Populate a live HEAV3NS-SERVER 4-slot RP room (--server-url, --room-id, --cohort, --rounds, --transcript)\n\n\
+         PERSONA, SILO & WORLD INSPECTION:\n\
+           personas       List all registered hero factories, cohort presets & blueprints\n\
+           stories        List all built-in Elrios interactive story templates\n\
+           silos          Audit hermetic cognitive silos, Soul Vaults & GLXB v2 shard integrity\n\
+           phases         Inspect auto-rolling 4-phase narrative progression & pinned checkpoints\n\
+           preview        Pencil-first zero-side-effect roleplay draft verification (--hero, --world, --say, --pose)\n\
+           legion         Consult the 4-Scout Parallel Social Context Legion (--hero, --story)\n\
+           route          Plan an Elrios multi-world route (--from ruben_village --to hamel_village)\n\
+           routes         Print the complete self-documenting HTTP Control Plane route table\n\n\
+         LIVE BRIDGE & SERVERS:\n\
+           serve          Start the Axum HTTP/SSE Control Plane (--addr 127.0.0.1:8095, --modal-url, --warmup-modal, --spawn-flow)\n\
+           mcp            Start the Native Model Context Protocol (MCP) stdio server (19 tools)\n\
+           stdio          Start the JSON-lines stdin/stdout worker\n\
+           modal-status   Check Modal/local HEAV3NS-FLOW gateway health, models & KV cache\n\
+           modal-warmup   Wake a sleeping Modal GPU snapshot before live roleplay\n\
+           bridge-info    Print the 5-step live HEAV3NS-CLIENT + CDP bridge quickstart\n\n\
+         DIAGNOSTICS & STORAGE:\n\
+           doctor         Run PD-01..PD-06 preflight diagnostics\n\
+           flight         Run the full RP-01..RP-10 Roleplay & Emergence Flight Suite\n\
+           knc-check      Verify native KNC social wire handshake & packet roundtrip\n\
+           bench          Benchmark multi-scene throughput & emergence scores (--scenes, --rounds)\n\
+           audit          Audit binary HPLR WAL & enforce 0 plain .json files (--data-dir)\n\n\
+         EXAMPLES:\n\
+           heav3ns-player status\n\
+           heav3ns-player scene --cohort velder_mystery_salon --rounds 6 --transcript\n\
+           heav3ns-player dossier --persona rena --rounds 6\n\
+           heav3ns-player compare --models claude-sonnet-4 --rounds 8",
         env!("CARGO_PKG_VERSION")
     );
 }

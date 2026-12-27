@@ -205,6 +205,9 @@ pub trait IPersonaSiloPool: Send + Sync {
     fn advance_chronicle_cursor(&self, persona_id: &str, new_epoch: u64);
     /// Model-calibrated effective input token budget for this character's assigned LLM.
     fn model_input_token_budget(&self, persona_id: &str) -> usize;
+    /// Lightweight O(1) in-memory conversational initiative signals `(open_thread_partners, social_energy)`
+    /// avoiding full SHA-256 chain and GLXB shard re-verification during hot scene turn selection.
+    fn initiative_signals(&self, persona_id: &str) -> (Vec<String>, f32);
     /// Arbiter-grade SHA-256 Disaster Recovery backups over all character silos (`ADR-0022`).
     fn create_dr_backup(&self, label: &str) -> Result<SiloDrBackupRecord, PlayerError>;
     fn scrub_dr_backups(&self) -> Result<SiloDrScrubReport, PlayerError>;

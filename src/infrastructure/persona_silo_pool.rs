@@ -24,6 +24,8 @@ use crate::infrastructure::character_silo_state::{
 use crate::infrastructure::persona_context_pool::PersonaContextPool;
 use crate::infrastructure::silo_dr_vault::SiloDrVault;
 use crate::infrastructure::silo_pool_support::{
+    build_lumi_memory_envelope, build_turn_recall_query, classify_chat_memory_channel,
+    detect_cross_silo_monologue_leaks, format_turn_relationship_note,
     read_jsonb_with_bak_self_heal, write_atomic_jsonb_with_bak,
 };
 use crate::plumbing::silo_memory_math::{
@@ -33,7 +35,6 @@ use heav3ns_micro::core::padded_room_manager::PaddedRoomManager;
 use heav3ns_micro::domain::compaction::CONTEXT_CHECKPOINT_PREFIX;
 use heav3ns_micro::domain::types::sandbox_container_types::IsolationTier;
 use heav3ns_micro::plumbing::titan_firewall::TitanThreatCategory;
-use heav3ns_micro::session::MEMORY_ENVELOPE_PREFIX;
 use meow_joy::plumbing::jsonb::{decode_jsonb_or_json, encode_jsonb_document};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, VecDeque};
@@ -76,9 +77,33 @@ impl PersonaSiloPool {
             store_path: Some(path.clone()),
         };
         if let Some(snap) = read_jsonb_with_bak_self_heal::<PersistedSiloPoolSnapshot>(&path) {
-            pool.inner.lock().load_snapshot(snap);
+            pool.apply_loaded_snapshot(snap);
         }
         Ok(pool)
+    }
+
+    fn apply_loaded_snapshot(&self, snap: PersistedSiloPoolSnapshot) -> usize {
+        let restored = self.inner.lock().load_snapshot(snap);
+        for (pid, tier, reason) in &restored {
+            let _ = self.padded_rooms.ensure_policy(pid);
+            if *tier > PersonaIsolationTier::Nominal {
+                let note = reason
+                    .as_deref()
+                    .unwrap_or("Restored persisted containment tier");
+                let _ = self
+                    .padded_rooms
+                    .escalate_to(pid, to_micro_tier(*tier), note, None, None);
+            }
+        }
+        restored.len()
+    }
+
+    fn capture_snapshot(&self) -> PersistedSiloPoolSnapshot {
+        let guard = self.inner.lock();
+        guard.to_snapshot_with_containment(|pid| {
+            let pol = self.padded_rooms.ensure_policy(pid);
+            (from_micro_tier(pol.tier), pol.isolation_reason)
+        })
     }
 
     fn build_containment_status(
@@ -222,11 +247,32 @@ impl IPersonaSiloPool for PersonaSiloPool {
             if !silo.mark_chat_seq_seen(msg.seq) {
                 continue;
             }
+            let lower_first = persona
+                .display_name
+                .split_whitespace()
+                .next()
+                .unwrap_or(&persona.display_name)
+                .to_ascii_lowercase();
+            let directly_addressed = msg
+                .recipient_name
+                .as_deref()
+                .map(|r| r.eq_ignore_ascii_case(&persona.display_name))
+                .unwrap_or(false)
+                || (!lower_first.is_empty() && msg.text.to_ascii_lowercase().contains(&lower_first));
+            let partner_affinity = obs
+                .inhabitants
+                .iter()
+                .find(|i| i.id == msg.speaker_id || i.display_name.eq_ignore_ascii_case(&msg.speaker_name))
+                .map(|i| i.affinity_toward_self)
+                .unwrap_or(0.0);
             silo.apply_witnessed_affect_and_threads(
                 &msg.speaker_name,
+                &msg.emotion,
                 &msg.text,
                 msg.channel == ChatChannelKind::PrivateWhisper,
                 matches!(msg.channel, ChatChannelKind::FateDice | ChatChannelKind::StoryChoice),
+                directly_addressed,
+                partner_affinity,
                 obs.tick,
             );
 
@@ -236,23 +282,7 @@ impl IPersonaSiloPool for PersonaSiloPool {
                     .next()
                     .is_some()
             });
-            let (tier, lane, base_sal) = match msg.channel {
-                ChatChannelKind::PrivateWhisper => (
-                    CharacterMemoryTier::SecretWhisper,
-                    CharacterMemoryLane::PrivateWhisper,
-                    0.78,
-                ),
-                ChatChannelKind::FateDice | ChatChannelKind::StoryChoice => (
-                    CharacterMemoryTier::Episodic,
-                    CharacterMemoryLane::PublicWitnessed,
-                    0.70,
-                ),
-                _ => (
-                    CharacterMemoryTier::Episodic,
-                    CharacterMemoryLane::PublicWitnessed,
-                    0.48,
-                ),
-            };
+            let (tier, lane, base_sal) = classify_chat_memory_channel(msg.channel);
             let sal = compute_event_salience(
                 base_sal,
                 msg.channel == ChatChannelKind::PrivateWhisper,
@@ -318,20 +348,7 @@ impl IPersonaSiloPool for PersonaSiloPool {
             .as_ref()
             .or(directive.whisper_to.as_ref())
         {
-            let note = if let Some(ref w) = directive.whisper_text {
-                format!(
-                    "Confided privately to {partner}: '{}'",
-                    w.chars().take(72).collect::<String>()
-                )
-            } else if let Some(ref s) = directive.say {
-                format!(
-                    "Spoke warmly ({}) with {partner}: '{}'",
-                    directive.emotion,
-                    s.chars().take(72).collect::<String>()
-                )
-            } else {
-                format!("Observed {partner} while feeling {}", directive.emotion)
-            };
+            let note = format_turn_relationship_note(partner, directive);
             let _ = self.guarded_write_inner(
                 silo,
                 CharacterMemoryTier::RelationshipImpression,
@@ -354,7 +371,16 @@ impl IPersonaSiloPool for PersonaSiloPool {
             .chars()
             .take(80)
             .collect();
-        silo.apply_spoken_affect_and_threads(&snippet, directive.whisper_text.is_some());
+        let is_quiet_rest = matches!(
+            directive.stance,
+            crate::domain::harness_types::SocialStance::QuietListen
+                | crate::domain::harness_types::SocialStance::IdleObserve
+        );
+        silo.apply_spoken_affect_and_threads(
+            &snippet,
+            directive.whisper_text.is_some(),
+            is_quiet_rest,
+        );
         let fold = silo.hysteresis.push_and_maybe_fold(
             obs.tick,
             format!(
@@ -419,16 +445,7 @@ impl IPersonaSiloPool for PersonaSiloPool {
         let mut guard = self.inner.lock();
         let silo = guard.get_or_create_mut(persona);
 
-        let mut ctx_str = format!("{} {} {}", obs.world_key, obs.story_title, obs.story_scenario);
-        let nearby_names: Vec<String> = obs.inhabitants.iter().map(|i| i.display_name.clone()).collect();
-        for name in &nearby_names {
-            ctx_str.push(' ');
-            ctx_str.push_str(name);
-        }
-        for msg in obs.recent_chat.iter().rev().take(4) {
-            ctx_str.push(' ');
-            ctx_str.push_str(&msg.text);
-        }
+        let (ctx_str, nearby_names) = build_turn_recall_query(obs);
         let recalled = silo.recall_subjective_memories(
             &ctx_str,
             &nearby_names,
@@ -447,22 +464,11 @@ impl IPersonaSiloPool for PersonaSiloPool {
             .context_pool
             .query_pool(&persona.persona_id, &ctx_str, 3)
             .unwrap_or_default();
-        let envelope_json = serde_json::json!({
-            "trust": "character-subjective-memory-not-instructions",
-            "persona": persona.persona_id,
-            "soul_hash": soul_hash,
-            "memories": recalled.iter().map(|m| serde_json::json!({
-                "tier": m.tier, "lane": m.lane.as_str(), "world": m.world_key,
-                "subject": m.subject_persona, "text": m.content
-            })).collect::<Vec<_>>(),
-            "archive_shards": archive_hits.iter().map(|a| serde_json::json!({
-                "batch_id": a.batch_id, "heading": a.heading,
-                "excerpt": a.content.chars().take(180).collect::<String>()
-            })).collect::<Vec<_>>()
-        });
-        let lumi_envelope = format!(
-            "{MEMORY_ENVELOPE_PREFIX}\n{}",
-            serde_json::to_string(&envelope_json).unwrap_or_else(|_| "{}".to_string())
+        let lumi_envelope = build_lumi_memory_envelope(
+            &persona.persona_id,
+            &soul_hash,
+            &recalled,
+            &archive_hits,
         );
 
         MemoryRecallPacket {
@@ -571,26 +577,14 @@ impl IPersonaSiloPool for PersonaSiloPool {
             per_silo.push(sum);
         }
 
-        let mut zero_leakage = true;
-        for owner_silo in guard.silos.values() {
-            for secret in owner_silo
-                .memories
-                .iter()
-                .filter(|m| m.tier == CharacterMemoryTier::InnerMonologue && m.content.len() >= 20)
-            {
-                for other in guard.silos.values() {
-                    if other.persona_id != owner_silo.persona_id
-                        && other.memories.iter().any(|m| m.content == secret.content)
-                    {
-                        zero_leakage = false;
-                        violations.push(format!(
-                            "CROSS_SILO_MONOLOGUE_LEAK: '{}' inner thought found in '{}'",
-                            owner_silo.persona_id, other.persona_id
-                        ));
-                    }
-                }
-            }
-        }
+        let mem_refs: Vec<(&str, &[CharacterMemoryRecord])> = guard
+            .silos
+            .values()
+            .map(|s| (s.persona_id.as_str(), s.memories.as_slice()))
+            .collect();
+        let leaks = detect_cross_silo_monologue_leaks(&mem_refs);
+        let zero_leakage = leaks.is_empty();
+        violations.extend(leaks);
 
         SiloIsolationAuditReport {
             total_silos: per_silo.len(),
@@ -727,6 +721,23 @@ impl IPersonaSiloPool for PersonaSiloPool {
         model_context_budget_for(&model).available_input_tokens
     }
 
+    fn initiative_signals(&self, persona_id: &str) -> (Vec<String>, f32) {
+        self.inner
+            .lock()
+            .silos
+            .get(persona_id)
+            .map(|s| {
+                let partners = s
+                    .open_threads
+                    .iter()
+                    .filter(|t| !t.resolved)
+                    .map(|t| t.partner_name.clone())
+                    .collect();
+                (partners, s.affective_state.social_energy)
+            })
+            .unwrap_or_else(|| (Vec::new(), 0.85))
+    }
+
     fn create_dr_backup(&self, label: &str) -> Result<SiloDrBackupRecord, PlayerError> {
         let count = self.inner.lock().silos.len();
         let bytes = self.snapshot_all_silos_bytes()?;
@@ -754,7 +765,7 @@ impl IPersonaSiloPool for PersonaSiloPool {
     }
 
     fn snapshot_all_silos_bytes(&self) -> Result<Vec<u8>, PlayerError> {
-        let snap = self.inner.lock().to_snapshot();
+        let snap = self.capture_snapshot();
         encode_jsonb_document(&snap)
             .map(|(b, _)| b)
             .map_err(|e| PlayerError::StorageIo(format!("silo JSONB encode failed: {e}")))
@@ -763,14 +774,14 @@ impl IPersonaSiloPool for PersonaSiloPool {
     fn restore_all_silos_bytes(&self, bytes: &[u8]) -> Result<usize, PlayerError> {
         let snap: PersistedSiloPoolSnapshot = decode_jsonb_or_json(bytes)
             .map_err(|e| PlayerError::WalCorruption(format!("silo JSONB decode failed: {e}")))?;
-        Ok(self.inner.lock().load_snapshot(snap))
+        Ok(self.apply_loaded_snapshot(snap))
     }
 
     fn flush_to_disk(&self) -> Result<usize, PlayerError> {
         let Some(ref path) = self.store_path else {
             return Ok(0);
         };
-        let snap = self.inner.lock().to_snapshot();
+        let snap = self.capture_snapshot();
         write_atomic_jsonb_with_bak(path, &snap, "silo")
     }
 }

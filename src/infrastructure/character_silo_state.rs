@@ -12,7 +12,8 @@ pub(crate) use crate::infrastructure::silo_pool_support::{
     to_micro_tier,
 };
 use crate::plumbing::affect_and_rhythm::{
-    detect_open_thread, should_resolve_thread, synthesize_stanford_reflection, AffectiveState,
+    compute_witnessed_affect_impulse, detect_open_thread, prune_stale_threads,
+    should_resolve_thread, synthesize_stanford_reflection, upsert_open_thread, AffectiveState,
     ConversationalThread,
 };
 use crate::plumbing::context_hysteresis::TacticalContextHysteresis;
@@ -78,6 +79,10 @@ pub(crate) struct PersistedCharacterSilo {
     pub affective_state: AffectiveState,
     #[serde(default)]
     pub open_threads: Vec<ConversationalThread>,
+    #[serde(default)]
+    pub isolation_tier: PersonaIsolationTier,
+    #[serde(default)]
+    pub isolation_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -204,21 +209,26 @@ impl CharacterSilo {
     }
 
     /// Updates continuous PAD affective state & unresolved conversational threads when witnessing an event.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_witnessed_affect_and_threads(
         &mut self,
         speaker_name: &str,
+        speaker_emotion: &str,
         text: &str,
         is_whisper: bool,
         is_fate_or_choice: bool,
+        directly_addressed: bool,
+        partner_affinity: f32,
         tick: u64,
     ) {
-        let (dv, da, dd, de) = if is_whisper {
-            (0.06, 0.14, 0.04, 0.06)
-        } else if is_fate_or_choice {
-            (0.08, 0.20, 0.06, 0.05)
-        } else {
-            (0.04, 0.05, 0.01, 0.07)
-        };
+        let (dv, da, dd, de) = compute_witnessed_affect_impulse(
+            text,
+            speaker_emotion,
+            is_whisper,
+            is_fate_or_choice,
+            directly_addressed,
+            partner_affinity,
+        );
         self.affective_state
             .apply_impulse(&self.hero_id, dv, da, dd, de);
 
@@ -229,24 +239,26 @@ impl CharacterSilo {
         }
         if !speaker_name.eq_ignore_ascii_case(&self.display_name) {
             if let Some(new_thr) = detect_open_thread(speaker_name, text, is_whisper, tick) {
-                self.open_threads.push(new_thr);
-                if self.open_threads.len() > 12 {
-                    self.open_threads.retain(|t| !t.resolved);
-                    if self.open_threads.len() > 12 {
-                        let excess = self.open_threads.len() - 12;
-                        self.open_threads.drain(0..excess);
-                    }
-                }
+                upsert_open_thread(&mut self.open_threads, new_thr, tick);
+                return;
             }
         }
+        prune_stale_threads(&mut self.open_threads, tick);
     }
 
-    /// Updates social energy and resolves threads addressed when THIS character speaks.
-    pub(crate) fn apply_spoken_affect_and_threads(&mut self, text: &str, is_whisper: bool) {
-        let (dv, da, dd, de) = if is_whisper {
-            (0.05, 0.08, 0.06, -0.06)
+    /// Updates social energy (recharging during quiet listening) and resolves threads addressed when THIS character speaks.
+    pub(crate) fn apply_spoken_affect_and_threads(
+        &mut self,
+        text: &str,
+        is_whisper: bool,
+        is_quiet_rest: bool,
+    ) {
+        let (dv, da, dd, de) = if is_quiet_rest {
+            (0.02, -0.06, 0.00, 0.24)
+        } else if is_whisper {
+            (0.05, 0.08, 0.06, -0.05)
         } else {
-            (0.04, 0.06, 0.04, -0.08)
+            (0.04, 0.06, 0.04, -0.06)
         };
         self.affective_state
             .apply_impulse(&self.hero_id, dv, da, dd, de);
@@ -591,7 +603,11 @@ impl CharacterSilo {
         }
     }
 
-    pub(crate) fn to_persisted(&self) -> PersistedCharacterSilo {
+    pub(crate) fn to_persisted(
+        &self,
+        isolation_tier: PersonaIsolationTier,
+        isolation_reason: Option<String>,
+    ) -> PersistedCharacterSilo {
         let chains = self
             .chains
             .iter()
@@ -617,6 +633,8 @@ impl CharacterSilo {
             next_mem_seq: self.next_mem_seq,
             affective_state: self.affective_state.clone(),
             open_threads: self.open_threads.clone(),
+            isolation_tier,
+            isolation_reason,
         }
     }
 
@@ -720,21 +738,38 @@ impl PoolInner {
             .or_insert_with(|| CharacterSilo::new_from_persona(persona))
     }
 
-    pub(crate) fn to_snapshot(&self) -> PersistedSiloPoolSnapshot {
+    pub(crate) fn to_snapshot_with_containment(
+        &self,
+        mut containment_lookup: impl FnMut(&str) -> (PersonaIsolationTier, Option<String>),
+    ) -> PersistedSiloPoolSnapshot {
         PersistedSiloPoolSnapshot {
-            version: 2,
-            silos: self.silos.values().map(CharacterSilo::to_persisted).collect(),
+            version: 3,
+            silos: self
+                .silos
+                .values()
+                .map(|s| {
+                    let (tier, reason) = containment_lookup(&s.persona_id);
+                    s.to_persisted(tier, reason)
+                })
+                .collect(),
         }
     }
 
-    pub(crate) fn load_snapshot(&mut self, snap: PersistedSiloPoolSnapshot) -> usize {
+    pub(crate) fn load_snapshot(
+        &mut self,
+        snap: PersistedSiloPoolSnapshot,
+    ) -> Vec<(String, PersonaIsolationTier, Option<String>)> {
         self.silos.clear();
         self.lru.clear();
+        let mut restored_tiers = Vec::with_capacity(snap.silos.len());
         for ps in snap.silos {
             let id = ps.persona_id.clone();
+            let tier = ps.isolation_tier;
+            let reason = ps.isolation_reason.clone();
             self.silos.insert(id.clone(), CharacterSilo::from_persisted(ps));
-            self.lru.push_back(id);
+            self.lru.push_back(id.clone());
+            restored_tiers.push((id, tier, reason));
         }
-        self.silos.len()
+        restored_tiers
     }
 }

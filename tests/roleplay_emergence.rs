@@ -1220,3 +1220,176 @@ async fn test_live_server_rp_room_population_enforces_four_slots_and_blocks_spar
 
     server_task.abort();
 }
+
+#[tokio::test]
+async fn test_zenith_role_alternation_kv_chain_safety_and_cli_ergonomics() {
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    use axum::routing::post;
+    use axum::{Json, Router};
+    use heav3ns_player::domain::interfaces::IFlowRoleplayGateway;
+    use heav3ns_player::ui::cli::run_cli;
+    use heav3ns_player::FlowGatewayClient;
+    use std::sync::{Arc, Mutex};
+    use tokio::net::TcpListener;
+
+    #[derive(Default)]
+    struct MockFlowLog {
+        calls: usize,
+        received_roles: Vec<Vec<String>>,
+        received_parents: Vec<Option<String>>,
+    }
+
+    let log = Arc::new(Mutex::new(MockFlowLog::default()));
+    let app = Router::new()
+        .route(
+            "/v1/chat/completions",
+            post(
+                |State(log): State<Arc<Mutex<MockFlowLog>>>, Json(body): Json<serde_json::Value>| async move {
+                    let mut st = log.lock().expect("lock");
+                    st.calls += 1;
+                    let roles: Vec<String> = body["messages"]
+                        .as_array()
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|m| m["role"].as_str().map(ToString::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    st.received_roles.push(roles);
+                    st.received_parents.push(
+                        body.get("parent_continuation_id")
+                            .and_then(|v| v.as_str())
+                            .map(ToString::to_string),
+                    );
+                    if st.calls == 1 {
+                        return (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(serde_json::json!({ "error": "transient gpu warmup hiccup" })),
+                        );
+                    }
+                    (
+                        StatusCode::OK,
+                        Json(serde_json::json!({
+                            "id": "run_ok",
+                            "model": DEFAULT_MODAL_MODEL,
+                            "choices": [{
+                                "message": {
+                                    "content": "*smiles warmly* The lanterns look brighter already!"
+                                }
+                            }]
+                        })),
+                    )
+                },
+            ),
+        )
+        .with_state(Arc::clone(&log));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let cfg = FlowGatewayConfig {
+        base_url: format!("http://{addr}"),
+        offline_fallback: true,
+        timeout_ms: 2_000,
+        ..FlowGatewayConfig::default()
+    };
+    let client = FlowGatewayClient::new(cfg).expect("client");
+
+    let mut world = build_living_world("alt-test", "tpl_velder_shadows").expect("world");
+    let cast = spawn_persona_cohort(
+        &mut world,
+        &[("aisha".to_string(), None), ("raven".to_string(), None)],
+        DEFAULT_MODAL_MODEL,
+    )
+    .expect("spawn");
+    // Inject 3 consecutive companion/human messages to stress role alternation!
+    world.inject_human_chat("Traveler", "First ambient note.");
+    world.inject_human_chat("Traveler", "Second ambient note.");
+    world.inject_human_chat("Traveler", "Third ambient note.");
+    let obs = world.observe_as(&cast[0].persona_id).expect("obs");
+
+    // Call 1 returns HTTP 500 -> offline fallback, MUST NOT poison parent_continuation_id!
+    let _ = client
+        .generate_roleplay_turn(&cast[0], &obs, "[AFFECTIVE_STATE: emotion=theatrical valence=+0.40 arousal=+0.35 dominance=+0.45 social_energy=0.80 arc=theatrical]")
+        .await
+        .expect("turn1 fallback");
+    // Call 2 returns HTTP 200 -> MUST have parent_continuation_id == None AND strict role alternation!
+    let d2 = client
+        .generate_roleplay_turn(&cast[0], &obs, "")
+        .await
+        .expect("turn2 live");
+    assert_eq!(d2.emote_action.as_deref(), Some("*smiles warmly*"));
+    assert_eq!(d2.say.as_deref(), Some("The lanterns look brighter already!"));
+    // Call 3 returns HTTP 200 -> NOW parent_continuation_id MUST be Some(...)!
+    let _ = client
+        .generate_roleplay_turn(&cast[0], &obs, "")
+        .await
+        .expect("turn3 live");
+
+    {
+        let st = log.lock().expect("lock");
+        assert_eq!(st.received_parents[0], None);
+        assert_eq!(
+            st.received_parents[1], None,
+            "Failed HTTP 500 call must NOT poison parent_continuation_id!"
+        );
+        assert!(
+            st.received_parents[2].is_some(),
+            "Successful HTTP 200 call MUST advance parent_continuation_id!"
+        );
+        for roles in &st.received_roles {
+            assert_eq!(roles.first().map(String::as_str), Some("system"));
+            assert_eq!(roles.last().map(String::as_str), Some("user"));
+            for pair in roles.windows(2) {
+                assert_ne!(
+                    pair[0], pair[1],
+                    "Consecutive duplicate roles found in messages: {roles:?}"
+                );
+            }
+        }
+    }
+    srv.abort();
+
+    // CLI Ergonomics: typo suggestion, `status`, and `dossier --persona rena` auto-cohort routing!
+    let typo_err = run_cli(vec!["heav3ns-player".into(), "scne".into()])
+        .await
+        .expect_err("unknown cmd");
+    assert!(
+        typo_err.to_string().contains("Did you mean `scene`?"),
+        "Expected fuzzy typo hint, got: {typo_err}"
+    );
+
+    let tmp = tempfile::tempdir().expect("tmp");
+    let data_dir = tmp.path().to_string_lossy().to_string();
+    let status_code = run_cli(vec![
+        "heav3ns-player".into(),
+        "status".into(),
+        "--data-dir".into(),
+        data_dir.clone(),
+        "--flow-url".into(),
+        "http://127.0.0.1:9".into(),
+    ])
+    .await
+    .expect("status ok");
+    assert_eq!(status_code, 0);
+
+    let dossier_code = run_cli(vec![
+        "heav3ns-player".into(),
+        "dossier".into(),
+        "--persona".into(),
+        "rena".into(),
+        "--rounds".into(),
+        "3".into(),
+        "--data-dir".into(),
+        data_dir,
+        "--flow-url".into(),
+        "http://127.0.0.1:9".into(),
+    ])
+    .await
+    .expect("dossier rena ok");
+    assert_eq!(dossier_code, 0);
+}

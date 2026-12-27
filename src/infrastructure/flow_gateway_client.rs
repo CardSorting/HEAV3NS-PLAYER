@@ -20,6 +20,7 @@ use crate::infrastructure::flow_offline_synthesizer::{
     apply_structured_rp, build_roleplay_messages, roleplay_tool_schema, synthesize_persona_turn,
 };
 use crate::plumbing::crc32::sha256_str;
+use crate::plumbing::silo_memory_math::inspect_and_sanitize_memory_text;
 use heav3ns_micro::parser::repair_json_string;
 use parking_lot::Mutex;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION};
@@ -189,19 +190,16 @@ impl FlowGatewayClient {
             .map_err(|e| PlayerError::FlowGateway(format!("Failed to spawn heav3ns-flow: {e}")))
     }
 
-    fn next_continuation_chain(&self, session_id: &str, persona_id: &str) -> (Option<String>, String) {
+    /// Computes `(parent_continuation_id, candidate_next_id, next_seq)` WITHOUT mutating the parent
+    /// pointer until the gateway returns HTTP 2xx, preventing offline fallbacks from poisoning KV chains.
+    fn peek_continuation_chain(&self, session_id: &str, persona_id: &str) -> (Option<String>, String, u64) {
         let map_key = format!("{session_id}:{persona_id}");
-        let mut st = self.stats.lock();
-        let entry = st
-            .persona_continuations
-            .entry(map_key)
-            .or_insert_with(|| (String::new(), 0));
-        let parent = if entry.0.is_empty() {
-            None
-        } else {
-            Some(entry.0.clone())
+        let st = self.stats.lock();
+        let (parent, next_seq) = match st.persona_continuations.get(&map_key) {
+            Some((last_id, seq)) if !last_id.is_empty() => (Some(last_id.clone()), seq.saturating_add(1)),
+            Some((_, seq)) => (None, seq.saturating_add(1)),
+            None => (None, 1),
         };
-        entry.1 = entry.1.saturating_add(1);
         let safe = format!("{session_id}_{persona_id}")
             .chars()
             .map(|c| {
@@ -213,9 +211,20 @@ impl FlowGatewayClient {
             })
             .take(80)
             .collect::<String>();
-        let next_id = format!("rp_{safe}_t{}", entry.1);
-        entry.0 = next_id.clone();
-        (parent, next_id)
+        let next_id = format!("rp_{safe}_t{next_seq}");
+        (parent, next_id, next_seq)
+    }
+
+    /// Commits a verified continuation ID after HTTP 2xx so the next turn chains cleanly.
+    fn commit_continuation_chain(&self, session_id: &str, persona_id: &str, cont_id: String, seq: u64) {
+        let map_key = format!("{session_id}:{persona_id}");
+        let mut st = self.stats.lock();
+        if st.persona_continuations.len() >= 256 && !st.persona_continuations.contains_key(&map_key) {
+            if let Some(oldest) = st.persona_continuations.keys().next().cloned() {
+                st.persona_continuations.remove(&oldest);
+            }
+        }
+        st.persona_continuations.insert(map_key, (cont_id, seq));
     }
 
     async fn inspect_gateway(&self, client: &reqwest::Client) -> FlowGatewayStatus {
@@ -334,8 +343,8 @@ impl IFlowRoleplayGateway for FlowGatewayClient {
 
             let (messages, vision_attached) =
                 build_roleplay_messages(persona, obs, social_context_summary);
-            let (parent_cont, cont_id) =
-                self.next_continuation_chain(&obs.session_id, &persona.persona_id);
+            let (parent_cont, cont_id, cont_seq) =
+                self.peek_continuation_chain(&obs.session_id, &persona.persona_id);
             let mut body = json!({
                 "model": active_model,
                 "user": format!("{}:{}", self.config.tenant_id, persona.persona_id),
@@ -372,7 +381,12 @@ impl IFlowRoleplayGateway for FlowGatewayClient {
                     } else {
                         "heav3ns-flow:/v1/chat/completions"
                     };
-                    let mut directive = synthesize_persona_turn(persona, obs, source_label);
+                    let mut directive = synthesize_persona_turn(
+                        persona,
+                        obs,
+                        social_context_summary,
+                        source_label,
+                    );
 
                     let mut used_tool_call = false;
                     if let Some(args_val) =
@@ -402,7 +416,26 @@ impl IFlowRoleplayGateway for FlowGatewayClient {
                         if let Ok(obj) = serde_json::from_str::<Value>(&repaired) {
                             let _ = apply_structured_rp(&mut directive, &obj);
                         } else if !content.trim().is_empty() {
-                            directive.say = Some(content.trim().chars().take(240).collect());
+                            let insp = inspect_and_sanitize_memory_text(content);
+                            if !insp.blocked && !insp.sanitized_text.is_empty() {
+                                let clean = insp.sanitized_text;
+                                if let Some(rest) = clean.strip_prefix('*') {
+                                    if let Some(end_star) = rest.find('*') {
+                                        let em = rest[..end_star].trim();
+                                        let spoken = rest[end_star + 1..].trim();
+                                        if !em.is_empty() {
+                                            directive.emote_action = Some(format!("*{em}*"));
+                                        }
+                                        if !spoken.is_empty() {
+                                            directive.say = Some(spoken.chars().take(240).collect());
+                                        }
+                                    } else {
+                                        directive.say = Some(clean.chars().take(240).collect());
+                                    }
+                                } else {
+                                    directive.say = Some(clean.chars().take(240).collect());
+                                }
+                            }
                         }
                     }
 
@@ -443,6 +476,12 @@ impl IFlowRoleplayGateway for FlowGatewayClient {
                         .unwrap_or(active_model)
                         .to_string();
 
+                    self.commit_continuation_chain(
+                        &obs.session_id,
+                        &persona.persona_id,
+                        cont_id.clone(),
+                        cont_seq,
+                    );
                     self.live_calls.fetch_add(1, Ordering::Relaxed);
                     self.total_cached_tokens
                         .fetch_add(cached_tokens, Ordering::Relaxed);
@@ -487,6 +526,7 @@ impl IFlowRoleplayGateway for FlowGatewayClient {
                     Ok(synthesize_persona_turn(
                         persona,
                         obs,
+                        social_context_summary,
                         "local-persona-fallback",
                     ))
                 }

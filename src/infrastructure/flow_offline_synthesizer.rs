@@ -7,7 +7,7 @@ use crate::domain::harness_types::{RoleplayDirective, SocialStance};
 use crate::domain::observation_types::{InhabitantObservation, WorldObservation};
 use crate::domain::persona_types::AgentPersona;
 use crate::personas::blueprint::PairwiseBondSeed;
-use crate::plumbing::affect_and_rhythm::ConversationBeat;
+use crate::plumbing::affect_and_rhythm::{parse_behavioral_cues, ConversationBeat};
 use crate::plumbing::crc32::now_ms;
 use crate::plumbing::emergence_math::jaccard_similarity;
 use crate::plumbing::roleplay_catalog::RoleplayMood;
@@ -152,17 +152,34 @@ pub(crate) fn build_roleplay_messages(
         "content": build_persona_system_prompt(persona, obs)
     }));
 
-    // Map recent witnessed dialogue into true first-person assistant/user turns
+    // Map recent witnessed dialogue into strict alternating assistant/user turns
+    // (coalescing consecutive same-role messages for OpenAI/Anthropic/vLLM Jinja compatibility).
+    let mut history_turns: Vec<(&'static str, String)> = Vec::with_capacity(6);
     for m in obs.recent_chat.iter().rev().take(6).rev() {
         let formatted = match &m.recipient_name {
             Some(rec) => format!("[WHISPER {} -> {}]: {}", m.speaker_name, rec, m.text),
             None => format!("[{} ({})]: {}", m.speaker_name, m.emotion, m.text),
         };
-        if m.speaker_id == persona.persona_id {
-            messages.push(json!({ "role": "assistant", "content": formatted }));
+        let role = if m.speaker_id == persona.persona_id {
+            "assistant"
         } else {
-            messages.push(json!({ "role": "user", "content": formatted }));
+            "user"
+        };
+        if let Some((last_role, last_text)) = history_turns.last_mut() {
+            if *last_role == role {
+                last_text.push('\n');
+                last_text.push_str(&formatted);
+                continue;
+            }
         }
+        history_turns.push((role, formatted));
+    }
+    // Many strict templates require the first non-system turn to be `user`
+    if history_turns.first().map(|(r, _)| *r) == Some("assistant") {
+        history_turns.insert(
+            0,
+            ("user", format!("[Scene opens in {} — {}]", obs.world_key, obs.story_title)),
+        );
     }
 
     let nearby: String = obs
@@ -184,7 +201,7 @@ pub(crate) fn build_roleplay_messages(
         .collect::<Vec<_>>()
         .join("; ");
 
-    let prompt_text = format!(
+    let mut prompt_text = format!(
         "Scene: '{}' (Chapter {}, mood={}, world={})\nScenario: {}\nChoices: {:?}\nNearby inhabitants: [{}]\nSocial brief:\n{}\n\nRespond authentically in first-person via `perform_roleplay_turn`.",
         obs.story_title,
         obs.story_chapter,
@@ -195,6 +212,15 @@ pub(crate) fn build_roleplay_messages(
         nearby,
         social_context_summary
     );
+    // If history ends with a `user` turn, coalesce it into the final `user` frame so roles strictly alternate
+    if history_turns.last().map(|(r, _)| *r) == Some("user") {
+        if let Some((_, trailing_user)) = history_turns.pop() {
+            prompt_text = format!("{trailing_user}\n\n{prompt_text}");
+        }
+    }
+    for (role, text) in history_turns {
+        messages.push(json!({ "role": role, "content": text }));
+    }
 
     let vision_attached = obs
         .screenshot_data_url
@@ -283,14 +309,17 @@ fn model_cadence_tag(model_id: &str) -> (&'static str, &'static str) {
 pub(crate) fn synthesize_persona_turn(
     persona: &AgentPersona,
     obs: &WorldObservation,
+    social_context_summary: &str,
     source: &str,
 ) -> RoleplayDirective {
     let ts = now_ms();
+    let cues = parse_behavioral_cues(social_context_summary);
     let turn_idx = (obs.tick / 6 + obs.recent_chat.len() as u64) as usize;
     let (partner, active_bond) = pick_social_partner(persona, obs, turn_idx);
     let partner_name = partner
         .map(|p| p.display_name.clone())
         .unwrap_or_else(|| "everyone".to_string());
+    let partner_affinity = partner.map(|p| p.affinity_toward_self).unwrap_or(0.0);
 
     let last_msg = obs.recent_chat.last();
     let last_text = last_msg.map(|m| m.text.as_str()).unwrap_or("");
@@ -340,7 +369,10 @@ pub(crate) fn synthesize_persona_turn(
         "chung" => ["sincere", "hopeful", "warm", "attentive"],
         _ => ["earnest", "cheerful", "curious", "determined"],
     };
-    let emotion = emotions[turn_idx % emotions.len()].to_string();
+    let emotion = cues
+        .dominant_emotion
+        .clone()
+        .unwrap_or_else(|| emotions[turn_idx % emotions.len()].to_string());
 
     // Behavioral-prior weighted action selector (incorporating model fingerprint hash!)
     let model_hash: usize = persona
@@ -372,8 +404,56 @@ pub(crate) fn synthesize_persona_turn(
         ),
     };
 
+    let thread_followup = cues.top_thread_partner.as_deref().and_then(|tp| {
+        obs.inhabitants
+            .iter()
+            .find(|i| i.id != persona.persona_id && i.display_name.eq_ignore_ascii_case(tp))
+            .map(|i| {
+                let motif = cues
+                    .top_thread_motif
+                    .as_deref()
+                    .unwrap_or("what you hinted");
+                (i.display_name.clone(), motif.to_string(), cues.top_thread_is_whisper)
+            })
+    });
+    let low_energy = cues.social_energy.map(|e| e < 0.35).unwrap_or(false);
+    let tone_prefix = if partner_affinity <= -0.10 {
+        "Careful now—"
+    } else if partner_affinity >= 0.45 {
+        sig_expr
+    } else {
+        sig_expr
+    };
+
     let (stance, say, emote, whisper_to, whisper_text, roll_dice, pick_choice) =
-        if roll_bucket < whisper_cut && partner.is_some() {
+        if let Some((ref thr_partner, ref thr_motif, true)) = thread_followup {
+            let clean_motif = thr_motif.replace('_', " ");
+            (
+                SocialStance::WhisperConspire,
+                None,
+                Some(format!(
+                    "*steps closer to {thr_partner}, {model_emote_nuance}, answering their quiet cue*"
+                )),
+                Some(thr_partner.clone()),
+                Some(format!(
+                    "{tone_prefix} {thr_partner}, about that '{clean_motif}' you whispered — I didn't forget. Let's trace it through {topic_aff} ({model_phrase})."
+                )),
+                false,
+                None,
+            )
+        } else if low_energy {
+            (
+                SocialStance::QuietListen,
+                Some(format!(
+                    "*exhales softly* {partner_name}, give me a quiet breath under these {mood_word} lanterns — {topic_aff} can wait a beat."
+                )),
+                Some(format!("*rests in a calm {pose} pose, listening closely*")),
+                None,
+                None,
+                false,
+                None,
+            )
+        } else if roll_bucket < whisper_cut && partner.is_some() {
             let bond_hint = active_bond
                 .map(|b| b.banter_hook.as_str())
                 .unwrap_or(persona.secret_agenda.as_str());
@@ -385,7 +465,7 @@ pub(crate) fn synthesize_persona_turn(
                 )),
                 Some(partner_name.clone()),
                 Some(format!(
-                    "{sig_expr} Between you and me, {partner_name}: {bond_hint} — keep an eye on {topic_aff} ({model_phrase})."
+                    "{tone_prefix} Between you and me, {partner_name}: {bond_hint} — keep an eye on {topic_aff} ({model_phrase})."
                 )),
                 false,
                 None,
@@ -394,7 +474,7 @@ pub(crate) fn synthesize_persona_turn(
             (
                 SocialStance::StoryNarrate,
                 Some(format!(
-                    "{sig_expr} {partner_name}, in Chapter {} of '{}' I'm letting fate weigh in on {topic_aff} — watch the die!",
+                    "{tone_prefix} {partner_name}, in Chapter {} of '{}' I'm letting fate weigh in on {topic_aff} — watch the die!",
                     obs.story_chapter, obs.story_title
                 )),
                 Some(format!(
@@ -415,7 +495,7 @@ pub(crate) fn synthesize_persona_turn(
             (
                 SocialStance::ActiveBanter,
                 Some(format!(
-                    "{sig_expr} {partner_name}, my vote as {} is to '{c_text}' — {callback_clause} What's your read?",
+                    "{tone_prefix} {partner_name}, my vote as {} is to '{c_text}' — {callback_clause} What's your read?",
                     persona.class_title
                 )),
                 None,
@@ -423,6 +503,21 @@ pub(crate) fn synthesize_persona_turn(
                 None,
                 false,
                 Some(c_idx),
+            )
+        } else if let Some((ref thr_partner, ref thr_motif, false)) = thread_followup {
+            let clean_motif = thr_motif.replace('_', " ");
+            (
+                SocialStance::ActiveBanter,
+                Some(format!(
+                    "{tone_prefix} {thr_partner}, circling back to '{clean_motif}' — {callback_clause}"
+                )),
+                Some(format!(
+                    "*meets {thr_partner}'s eyes with a {emotion} look, {model_emote_nuance}*"
+                )),
+                None,
+                None,
+                false,
+                None,
             )
         } else if roll_bucket < emote_cut {
             (
@@ -497,6 +592,46 @@ pub(crate) fn synthesize_persona_turn(
             ));
         }
     }
+
+    let emotion = if stance == SocialStance::WhisperConspire {
+        match persona.hero_id.as_str() {
+            "aisha" => "mischievous",
+            "raven" => "guarded",
+            "eve" => "deadpan",
+            "rena" => "wistful",
+            "elesis" => "playful",
+            "ara" => "whimsical",
+            "chung" => "attentive",
+            _ => "curious",
+        }
+        .to_string()
+    } else if roll_dice {
+        match persona.hero_id.as_str() {
+            "aisha" => "theatrical",
+            "raven" => "watchful",
+            "eve" => "curious",
+            "rena" => "warm",
+            "elesis" => "bold",
+            "ara" => "delighted",
+            "chung" => "hopeful",
+            _ => "determined",
+        }
+        .to_string()
+    } else if pick_choice.is_some() {
+        match persona.hero_id.as_str() {
+            "aisha" => "fascinated",
+            "raven" => "dryly amused",
+            "eve" => "serene",
+            "rena" => "empathetic",
+            "elesis" => "spirited",
+            "ara" => "earnest",
+            "chung" => "sincere",
+            _ => "cheerful",
+        }
+        .to_string()
+    } else {
+        emotion
+    };
 
     RoleplayDirective {
         persona_id: persona.persona_id.clone(),

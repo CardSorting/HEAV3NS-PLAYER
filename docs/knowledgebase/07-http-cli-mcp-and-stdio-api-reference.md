@@ -9,12 +9,14 @@ Complete operational surface for **HEAV3NS-PLAYER** across its CLI binary, 34-ro
 
 | Command | Purpose & Key Flags |
 | :--- | :--- |
+| `heav3ns-player status` | Unified observatory dashboard (AI gateway reachability, cast/cohorts, binary WAL audit & quickstart) |
 | `heav3ns-player doctor` | Runs `PD-01..PD-06` preflight checks (`--data-dir`, `--modal-url`) |
 | `heav3ns-player flight` | Runs `RP-01..RP-10` deterministic offline flight suite (`--data-dir`, `--modal-url`) |
 | `heav3ns-player scene` (alias `demo`) | Runs multi-persona emergent scene (`--story`, `--cohort`, `--personas`, `--models`, `--rounds`, `--posture`, `--say`, `--transcript`) |
 | `heav3ns-player populate-room` | Populates up to 4 live RP Room cast slots (`0..=3`, `RpRoomSlotOnly`) on `HEAV3NS-SERVER` (`--server-url`, `--room-id`, `--story`, `--cohort`, `--models`, `--rounds`, `--leave-on-exit`, `--transcript`) |
-| `heav3ns-player dossier` | Prints a human-readable Character Psychological & Behavioral Dossier (`--persona`, `--story`, `--rounds`) |
+| `heav3ns-player dossier` | Prints a human-readable Character Psychological & Behavioral Dossier (`--persona`, `--cohort` auto-routed for all 8 heroes, `--story`, `--rounds`) |
 | `heav3ns-player compare` | Runs a `model_mirror_experiment` and prints a side-by-side Cross-Model Behavioral Scorecard (`--models`, `--story`, `--rounds`) |
+| `heav3ns-player routes` | Prints the complete self-documenting HTTP Control Plane route table |
 | `heav3ns-player personas` | Prints JSON descriptors of all 8 hero factories, 4 cohort presets & blueprints |
 | `heav3ns-player stories` | Prints all 8 interactive `HEAV3NS-CLIENT` Story Templates |
 | `heav3ns-player silos` | Runs a multi-persona Velder scene and prints full cryptographic `SiloIsolationAuditReport` |

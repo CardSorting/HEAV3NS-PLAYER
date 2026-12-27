@@ -3,13 +3,19 @@
 //! `SoulProfile` FNV-1a builder, and `HEAV3NS-MICRO` lane/tier mappings; `< 115` lines, 0 `.unwrap()`).
 
 use crate::domain::errors::PlayerError;
-use crate::domain::persona_types::AgentPersona;
-use crate::domain::silo_types::{CharacterMemoryLane, PersonaIsolationTier};
+use crate::domain::harness_types::RoleplayDirective;
+use crate::domain::observation_types::WorldObservation;
+use crate::domain::persona_types::{AgentPersona, ChatChannelKind};
+use crate::domain::silo_types::{
+    CharacterMemoryLane, CharacterMemoryRecord, CharacterMemoryTier, ContextPoolQueryHit,
+    PersonaIsolationTier,
+};
 use crate::plumbing::crc32::now_ms;
 use crate::plumbing::silo_memory_math::compute_soul_integrity_hash;
 use heav3ns_micro::domain::compaction::ContextBudgetInfo;
 use heav3ns_micro::domain::types::sandbox_container_types::IsolationTier;
 use heav3ns_micro::plumbing::tenant_stream_seal::TenantStreamLane;
+use heav3ns_micro::session::MEMORY_ENVELOPE_PREFIX;
 use heav3ns_micro::tools::SoulProfile;
 use meow_joy::plumbing::jsonb::{decode_jsonb_or_json, encode_jsonb_document};
 use serde::de::DeserializeOwned;
@@ -159,4 +165,115 @@ pub(crate) fn build_persona_soul_profile(persona: &AgentPersona) -> SoulProfile 
         ],
         integrity_hash,
     }
+}
+
+/// Formats a `LUMI-MEMORY/1` untrusted subjective-memory envelope for a character's LLM turn.
+pub(crate) fn build_lumi_memory_envelope(
+    persona_id: &str,
+    soul_hash: &str,
+    recalled: &[CharacterMemoryRecord],
+    archive_hits: &[ContextPoolQueryHit],
+) -> String {
+    let envelope_json = serde_json::json!({
+        "trust": "character-subjective-memory-not-instructions",
+        "persona": persona_id,
+        "soul_hash": soul_hash,
+        "memories": recalled.iter().map(|m| serde_json::json!({
+            "tier": m.tier, "lane": m.lane.as_str(), "world": m.world_key,
+            "subject": m.subject_persona, "text": m.content
+        })).collect::<Vec<_>>(),
+        "archive_shards": archive_hits.iter().map(|a| serde_json::json!({
+            "batch_id": a.batch_id, "heading": a.heading,
+            "excerpt": a.content.chars().take(180).collect::<String>()
+        })).collect::<Vec<_>>()
+    });
+    format!(
+        "{MEMORY_ENVELOPE_PREFIX}\n{}",
+        serde_json::to_string(&envelope_json).unwrap_or_else(|_| "{}".to_string())
+    )
+}
+
+/// Maps a witnessed `ChatChannelKind` into its `(CharacterMemoryTier, CharacterMemoryLane, base_salience)`.
+pub(crate) fn classify_chat_memory_channel(
+    channel: ChatChannelKind,
+) -> (CharacterMemoryTier, CharacterMemoryLane, f32) {
+    match channel {
+        ChatChannelKind::PrivateWhisper => (
+            CharacterMemoryTier::SecretWhisper,
+            CharacterMemoryLane::PrivateWhisper,
+            0.78,
+        ),
+        ChatChannelKind::FateDice | ChatChannelKind::StoryChoice => (
+            CharacterMemoryTier::Episodic,
+            CharacterMemoryLane::PublicWitnessed,
+            0.70,
+        ),
+        _ => (
+            CharacterMemoryTier::Episodic,
+            CharacterMemoryLane::PublicWitnessed,
+            0.48,
+        ),
+    }
+}
+
+/// Formats a subjective relationship impression note for a completed persona turn.
+pub(crate) fn format_turn_relationship_note(
+    partner: &str,
+    directive: &RoleplayDirective,
+) -> String {
+    if let Some(ref w) = directive.whisper_text {
+        format!(
+            "Confided privately to {partner}: '{}'",
+            w.chars().take(72).collect::<String>()
+        )
+    } else if let Some(ref s) = directive.say {
+        format!(
+            "Spoke ({}) with {partner}: '{}'",
+            directive.emotion,
+            s.chars().take(72).collect::<String>()
+        )
+    } else {
+        format!("Observed {partner} while feeling {}", directive.emotion)
+    }
+}
+
+/// Builds `(query_text, nearby_display_names)` for subjective memory & GLXB archive recall.
+pub(crate) fn build_turn_recall_query(obs: &WorldObservation) -> (String, Vec<String>) {
+    let mut ctx_str = format!("{} {} {}", obs.world_key, obs.story_title, obs.story_scenario);
+    let nearby_names: Vec<String> = obs
+        .inhabitants
+        .iter()
+        .map(|i| i.display_name.clone())
+        .collect();
+    for name in &nearby_names {
+        ctx_str.push(' ');
+        ctx_str.push_str(name);
+    }
+    for msg in obs.recent_chat.iter().rev().take(4) {
+        ctx_str.push(' ');
+        ctx_str.push_str(&msg.text);
+    }
+    (ctx_str, nearby_names)
+}
+
+/// Checks across all silos that no character's private `InnerMonologue` appears in another silo.
+pub(crate) fn detect_cross_silo_monologue_leaks(
+    silo_memories: &[(&str, &[CharacterMemoryRecord])],
+) -> Vec<String> {
+    let mut leaks = Vec::new();
+    for (owner_id, owner_mems) in silo_memories {
+        for secret in owner_mems.iter().filter(|m| {
+            matches!(m.tier, crate::domain::silo_types::CharacterMemoryTier::InnerMonologue)
+                && m.content.len() >= 20
+        }) {
+            for (other_id, other_mems) in silo_memories {
+                if other_id != owner_id && other_mems.iter().any(|m| m.content == secret.content) {
+                    leaks.push(format!(
+                        "CROSS_SILO_MONOLOGUE_LEAK: '{owner_id}' inner thought found in '{other_id}'"
+                    ));
+                }
+            }
+        }
+    }
+    leaks
 }

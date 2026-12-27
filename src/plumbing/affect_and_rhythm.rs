@@ -66,7 +66,9 @@ impl AffectiveState {
         self.valence = (self.valence + (bv - self.valence) * 0.12 + dv).clamp(-1.0, 1.0);
         self.arousal = (self.arousal + (ba - self.arousal) * 0.12 + da).clamp(-1.0, 1.0);
         self.dominance = (self.dominance + (bd - self.dominance) * 0.12 + dd).clamp(-1.0, 1.0);
-        self.social_energy = (self.social_energy + energy_delta).clamp(0.15, 1.0);
+        self.social_energy =
+            (self.social_energy + (0.75 - self.social_energy) * 0.10 + energy_delta)
+                .clamp(0.15, 1.0);
 
         let next_emo = resolve_hero_emotion(hero_id, self.valence, self.arousal, self.dominance);
         self.dominant_emotion = next_emo.to_string();
@@ -247,6 +249,80 @@ pub fn detect_open_thread(
     })
 }
 
+/// Computes a nuanced Mehrabian PAD + social-energy impulse `(dv, da, dd, de)` from a witnessed
+/// utterance, incorporating emotional contagion, warmth vs. friction cues, direct-address salience,
+/// and current relationship affinity with the speaker.
+pub fn compute_witnessed_affect_impulse(
+    text: &str,
+    speaker_emotion: &str,
+    is_whisper: bool,
+    is_fate_or_choice: bool,
+    directly_addressed: bool,
+    partner_affinity: f32,
+) -> (f32, f32, f32, f32) {
+    let low = text.to_ascii_lowercase();
+    let emo = speaker_emotion.to_ascii_lowercase();
+
+    const WARM_CUES: &[&str] = &[
+        "thank", "glad", "trust", "laugh", "smile", "friend", "together", "kind", "cheers",
+        "wonderful", "warm", "welcome",
+    ];
+    const FRICTION_CUES: &[&str] = &[
+        "doubt", "hiding", "suspect", "disagree", "rival", "warning", "improbable", "truce",
+        "careful", "betray", "lie",
+    ];
+
+    let warm_hit = WARM_CUES.iter().any(|w| low.contains(*w));
+    let friction_hit = FRICTION_CUES.iter().any(|w| low.contains(*w));
+
+    let (mut dv, mut da, mut dd, mut de): (f32, f32, f32, f32) = if is_whisper {
+        (0.05, 0.14, 0.04, 0.04)
+    } else if is_fate_or_choice {
+        (0.07, 0.20, 0.06, 0.05)
+    } else {
+        (0.03, 0.04, 0.01, 0.06)
+    };
+
+    if warm_hit {
+        dv += 0.08;
+        de += 0.03;
+    }
+    if friction_hit {
+        dv -= 0.11;
+        da += 0.09;
+        dd += 0.07;
+        de -= 0.04;
+    }
+
+    // Emotional contagion from the speaker's visible expression
+    if emo.contains("guarded") || emo.contains("wistful") {
+        dv -= 0.04;
+        da -= 0.02;
+    } else if emo.contains("delighted")
+        || emo.contains("warm")
+        || emo.contains("cheerful")
+        || emo.contains("playful")
+    {
+        dv += 0.04;
+    } else if emo.contains("bold") || emo.contains("theatrical") || emo.contains("determined") {
+        da += 0.05;
+    }
+
+    if directly_addressed {
+        da += 0.07;
+        dd += 0.03;
+    }
+
+    // Relationship valence modulation: trusted confidants lift mood; wary foils add tension
+    dv += partner_affinity.clamp(-1.0, 1.0) * 0.04;
+    (
+        dv.clamp(-0.25, 0.25),
+        da.clamp(-0.20, 0.30),
+        dd.clamp(-0.20, 0.25),
+        de.clamp(-0.12, 0.12),
+    )
+}
+
 /// Returns `true` when `reply_text` naturally addresses or resolves an open `ConversationalThread`.
 pub fn should_resolve_thread(
     thread: &ConversationalThread,
@@ -257,10 +333,128 @@ pub fn should_resolve_thread(
         return false;
     }
     let low = reply_text.to_ascii_lowercase();
+    let partner_low = thread.partner_name.to_ascii_lowercase();
+    let partner_first = partner_low.split_whitespace().next().unwrap_or(&partner_low);
+    let is_partner_speaking = reply_speaker.eq_ignore_ascii_case(&thread.partner_name);
+    let mentions_partner =
+        low.contains(&partner_low) || (!partner_first.is_empty() && low.contains(partner_first));
+
+    let is_generic_motif =
+        thread.motif == "whispered_confidence" || thread.motif == "open_question";
+    if is_generic_motif {
+        if mentions_partner && reply_text.trim().len() >= 18 {
+            return true;
+        }
+        let excerpt_hit = thread
+            .excerpt
+            .split(|c: char| !c.is_alphanumeric())
+            .map(|w| w.to_ascii_lowercase())
+            .filter(|w| w.len() >= 5)
+            .any(|w| low.contains(&w));
+        return (is_partner_speaking || mentions_partner) && excerpt_hit;
+    }
+
     let mentions_motif = low.contains(&thread.motif);
-    let mentions_partner = low.contains(&thread.partner_name.to_ascii_lowercase());
-    (reply_speaker.eq_ignore_ascii_case(&thread.partner_name) && mentions_motif)
-        || (mentions_partner && mentions_motif)
+    (is_partner_speaking && mentions_motif) || (mentions_partner && mentions_motif)
+}
+
+/// Deduplicates `(partner_name, motif)` when inserting a new thread and prunes stale entries.
+pub fn upsert_open_thread(
+    threads: &mut Vec<ConversationalThread>,
+    new_thr: ConversationalThread,
+    current_tick: u64,
+) {
+    if let Some(existing) = threads.iter_mut().find(|t| {
+        t.partner_name.eq_ignore_ascii_case(&new_thr.partner_name)
+            && t.motif.eq_ignore_ascii_case(&new_thr.motif)
+    }) {
+        existing.excerpt = new_thr.excerpt;
+        existing.opened_tick = new_thr.opened_tick;
+        existing.urgency = existing.urgency.max(new_thr.urgency);
+        existing.is_whisper = existing.is_whisper || new_thr.is_whisper;
+        existing.resolved = false;
+    } else {
+        threads.push(new_thr);
+    }
+    prune_stale_threads(threads, current_tick);
+}
+
+/// Auto-expires ancient unresolved threads (`> 360` ticks old) and keeps the top 12 active threads.
+pub fn prune_stale_threads(threads: &mut Vec<ConversationalThread>, current_tick: u64) {
+    for t in threads.iter_mut() {
+        if !t.resolved && current_tick.saturating_sub(t.opened_tick) > 360 {
+            t.resolved = true;
+        }
+    }
+    if threads.len() > 12 {
+        threads.retain(|t| !t.resolved);
+        if threads.len() > 12 {
+            threads.sort_by(|a, b| {
+                b.urgency
+                    .total_cmp(&a.urgency)
+                    .then_with(|| b.opened_tick.cmp(&a.opened_tick))
+            });
+            threads.truncate(12);
+        }
+    }
+}
+
+/// Compact behavioral cues parsed from a turn's `social_context_summary` for synthesis alignment.
+#[derive(Debug, Clone, Default)]
+pub struct TurnBehavioralCues {
+    pub dominant_emotion: Option<String>,
+    pub social_energy: Option<f32>,
+    pub top_thread_partner: Option<String>,
+    pub top_thread_motif: Option<String>,
+    pub top_thread_is_whisper: bool,
+}
+
+/// Extracts live `[AFFECTIVE_STATE: ...]` and `[OPEN_THREADS: ...]` cues from a social brief.
+pub fn parse_behavioral_cues(social_context_summary: &str) -> TurnBehavioralCues {
+    let mut cues = TurnBehavioralCues::default();
+    if let Some(start) = social_context_summary.find("[AFFECTIVE_STATE:") {
+        let rest = &social_context_summary[start..];
+        if let Some(end) = rest.find(']') {
+            let body = &rest[..end];
+            if let Some(e_pos) = body.find("emotion=") {
+                let after = &body[e_pos + 8..];
+                if let Some(v_pos) = after.find(" valence=") {
+                    let emo = after[..v_pos].trim();
+                    if !emo.is_empty() {
+                        cues.dominant_emotion = Some(emo.to_string());
+                    }
+                }
+            }
+            if let Some(se_pos) = body.find("social_energy=") {
+                let after = &body[se_pos + 14..];
+                let num = after.split_whitespace().next().unwrap_or("");
+                if let Ok(val) = num.parse::<f32>() {
+                    cues.social_energy = Some(val.clamp(0.0, 1.0));
+                }
+            }
+        }
+    }
+    if let Some(start) = social_context_summary.find("[OPEN_THREADS:") {
+        let line = social_context_summary[start + 14..]
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches(']');
+        let first_entry = line.split('|').next().unwrap_or("").trim();
+        cues.top_thread_is_whisper = first_entry.starts_with("whisper(");
+        if let (Some(lp), Some(rp)) = (first_entry.find('('), first_entry.find(')')) {
+            if rp > lp + 1 {
+                cues.top_thread_partner = Some(first_entry[lp + 1..rp].trim().to_string());
+            }
+        }
+        if let (Some(lb), Some(rb)) = (first_entry.find('['), first_entry.find(']')) {
+            if rb > lb + 1 {
+                cues.top_thread_motif = Some(first_entry[lb + 1..rb].trim().to_string());
+            }
+        }
+    }
+    cues
 }
 
 /// Renders active unresolved threads as a compact `[OPEN_THREADS]` prompt anchor.

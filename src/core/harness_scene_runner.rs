@@ -206,21 +206,15 @@ impl PlayerHarness {
                 })
                 .collect();
             let last_speaker_name = last_chat.map(|m| m.speaker_name.as_str()).unwrap_or("");
-            let silo_summaries = self.silos.list_silos();
             let thread_and_energy: Vec<(bool, f32)> = personas
                 .iter()
                 .map(|p| {
-                    silo_summaries
-                        .iter()
-                        .find(|s| s.persona_id == p.persona_id)
-                        .map(|s| {
-                            let has_thr = !last_speaker_name.is_empty()
-                                && s.open_threads.iter().any(|t| {
-                                    !t.resolved && t.partner_name.eq_ignore_ascii_case(last_speaker_name)
-                                });
-                            (has_thr, s.affective_state.social_energy)
-                        })
-                        .unwrap_or((false, 0.85))
+                    let (partners, energy) = self.silos.initiative_signals(&p.persona_id);
+                    let has_thr = !last_speaker_name.is_empty()
+                        && partners
+                            .iter()
+                            .any(|partner| partner.eq_ignore_ascii_case(last_speaker_name));
+                    (has_thr, energy)
                 })
                 .collect();
             let speaker_idx =

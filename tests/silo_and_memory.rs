@@ -1106,3 +1106,130 @@ async fn test_jsonb_bak_self_heal_and_http_routes_zone_policy() {
     let pv: serde_json::Value = serde_json::from_slice(&p_bytes).expect("json");
     assert_eq!(pv["is_rp_room_only"], true);
 }
+
+#[tokio::test]
+async fn test_zenith_affect_contagion_thread_resolution_and_persisted_containment() {
+    use heav3ns_player::domain::interfaces::IPersonaSiloPool;
+    use heav3ns_player::domain::silo_types::PersonaIsolationTier;
+    use heav3ns_player::plumbing::affect_and_rhythm::{
+        compute_witnessed_affect_impulse, detect_open_thread, parse_behavioral_cues,
+        prune_stale_threads, should_resolve_thread, upsert_open_thread,
+    };
+
+    // 1. Emotional contagion & warmth vs friction PAD impulses
+    let (warm_v, _, _, _) = compute_witnessed_affect_impulse(
+        "Thank you so much, my friend, I'm glad we're together!",
+        "warm",
+        false,
+        false,
+        true,
+        0.5,
+    );
+    let (fric_v, fric_a, fric_d, _) = compute_witnessed_affect_impulse(
+        "I doubt that story — you're hiding something and I suspect a rival.",
+        "guarded",
+        false,
+        false,
+        true,
+        -0.3,
+    );
+    assert!(warm_v > 0.05, "Warm utterance should lift valence: {warm_v}");
+    assert!(
+        fric_v < -0.05 && fric_a > 0.10 && fric_d > 0.05,
+        "Friction utterance should lower valence and raise arousal/dominance: ({fric_v}, {fric_a}, {fric_d})"
+    );
+
+    // 2. Generic whisper & open_question thread resolution + deduplication + staleness expiry
+    let generic_whisper = detect_open_thread(
+        "Raven",
+        "Meet me beside the old fountain before midnight.",
+        true,
+        10,
+    )
+    .expect("generic whisper thread");
+    assert_eq!(generic_whisper.motif, "whispered_confidence");
+    assert!(
+        should_resolve_thread(
+            &generic_whisper,
+            "Aisha",
+            "Raven, I heard you — I'll be by the fountain before midnight."
+        ),
+        "Generic whispered_confidence thread MUST resolve on direct reply"
+    );
+
+    let mut threads = Vec::new();
+    upsert_open_thread(&mut threads, generic_whisper.clone(), 10);
+    upsert_open_thread(&mut threads, generic_whisper, 20);
+    assert_eq!(threads.len(), 1, "Duplicate (partner, motif) must deduplicate");
+    prune_stale_threads(&mut threads, 500);
+    assert!(threads[0].resolved, "Thread older than 360 ticks must auto-expire");
+
+    // 3. Parse behavioral cues from prompt anchors
+    let cues = parse_behavioral_cues(
+        "[AFFECTIVE_STATE: emotion=dryly amused valence=+0.22 arousal=-0.10 dominance=+0.35 social_energy=0.31 arc=guarded->dryly amused]\n[OPEN_THREADS: whisper(Raven)[cipher]: Keep the cipher hidden.]",
+    );
+    assert_eq!(cues.dominant_emotion.as_deref(), Some("dryly amused"));
+    assert!(cues.social_energy.unwrap_or(1.0) < 0.35);
+    assert_eq!(cues.top_thread_partner.as_deref(), Some("Raven"));
+    assert_eq!(cues.top_thread_motif.as_deref(), Some("cipher"));
+    assert!(cues.top_thread_is_whisper);
+
+    // 4. Persisted Padded Room containment survives process restart AND DR restore + O(1) initiative signals
+    let tmp = tempfile::tempdir().expect("tmp");
+    {
+        let stack = build_harness_stack(
+            tmp.path(),
+            RoleplayPosture::RoleplayActive,
+            offline_flow_cfg(),
+        )
+        .expect("stack1");
+        let aisha = stack.harness.resolve_persona("persona_aisha", "aisha");
+        stack.silos.ensure_silo(&aisha);
+        let q = stack
+            .harness
+            .quarantine_character_silo(
+                &aisha.persona_id,
+                PersonaIsolationTier::Quarantined,
+                "Persistent quarantine audit test",
+            )
+            .expect("quarantine");
+        assert_eq!(q.tier, PersonaIsolationTier::Quarantined);
+        let (_partners, energy) = stack.silos.initiative_signals(&aisha.persona_id);
+        assert!((0.15..=1.0).contains(&energy));
+        let _ = stack.silos.flush_to_disk().expect("flush");
+        let _ = stack.harness.create_silo_dr_backup("quarantine_dr").expect("dr");
+    }
+
+    // Reload from disk — Quarantined tier MUST persist across restart!
+    let stack2 = build_harness_stack(
+        tmp.path(),
+        RoleplayPosture::RoleplayActive,
+        offline_flow_cfg(),
+    )
+    .expect("stack2");
+    let (sum_reloaded, _) = stack2
+        .harness
+        .inspect_character_silo("persona_aisha")
+        .expect("inspect reloaded");
+    assert_eq!(
+        sum_reloaded.isolation_tier,
+        PersonaIsolationTier::Quarantined,
+        "Quarantined containment MUST survive restart!"
+    );
+
+    // Release in memory, then DR-recover — Quarantined tier MUST be restored from DR snapshot!
+    let _ = stack2
+        .harness
+        .release_character_silo_quarantine("persona_aisha", "temporary release")
+        .expect("release");
+    let _ = stack2.harness.recover_silo_dr_backup().expect("dr recover");
+    let (sum_dr, _) = stack2
+        .harness
+        .inspect_character_silo("persona_aisha")
+        .expect("inspect dr");
+    assert_eq!(
+        sum_dr.isolation_tier,
+        PersonaIsolationTier::Quarantined,
+        "Quarantined containment MUST be restored by DR recovery!"
+    );
+}
