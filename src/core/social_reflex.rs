@@ -22,7 +22,20 @@ use std::time::Instant;
 #[derive(Debug, Default)]
 pub struct SocialReflexController {
     wander_dirs: BTreeMap<String, i8>,
-    last_dispatched_directive_ms: BTreeMap<String, u64>,
+    last_dispatched_directive: BTreeMap<String, (u64, u32)>,
+}
+
+fn directive_dispatch_fingerprint(d: &RoleplayDirective) -> u32 {
+    let payload = format!(
+        "{:?}|{}|{}|{}|{}|{:?}",
+        d.stance,
+        d.say.as_deref().unwrap_or(""),
+        d.whisper_text.as_deref().unwrap_or(""),
+        d.emote_action.as_deref().unwrap_or(""),
+        d.roll_fate_dice,
+        d.pick_story_choice,
+    );
+    crate::plumbing::crc32::crc32_ieee(payload.as_bytes())
 }
 
 impl SocialReflexController {
@@ -244,19 +257,20 @@ impl SocialReflexController {
             }
         }
 
-        // 4. Attach expressive social actions ONCE per directive issuance (zero 60 Hz chat spam!)
+        // 4. Attach expressive social actions ONCE per distinct directive (zero 60 Hz spam AND safe
+        // against two distinct directives issued within the same wall-clock millisecond!)
         let mut social = ElswordSocialDispatch::from_locomotion(&input);
+        let fp = directive_dispatch_fingerprint(directive);
         let already_fired = self
-            .last_dispatched_directive_ms
+            .last_dispatched_directive
             .get(&obs.persona_id)
             .copied()
-            .unwrap_or(0)
-            == directive.issued_at_ms
+            == Some((directive.issued_at_ms, fp))
             && directive.issued_at_ms > 0;
 
         if !already_fired && directive.issued_at_ms > 0 {
-            self.last_dispatched_directive_ms
-                .insert(obs.persona_id.clone(), directive.issued_at_ms);
+            self.last_dispatched_directive
+                .insert(obs.persona_id.clone(), (directive.issued_at_ms, fp));
 
             social.pose_id = directive.pose_id.clone();
             social.emote_action = directive.emote_action.clone();

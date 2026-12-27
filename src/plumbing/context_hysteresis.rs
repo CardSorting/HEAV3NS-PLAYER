@@ -72,6 +72,25 @@ impl TacticalContextHysteresis {
 
     /// Pushes a new tactical turn summary and performs hysteresis folding ONLY if above high-water.
     pub fn push_and_maybe_fold(&mut self, tick: u64, summary: String, is_anchor: bool) -> HysteresisFoldReport {
+        // Deduplicate identical pinned anchors so reloads never waste anchor breakpoint slots
+        if is_anchor
+            && self
+                .entries
+                .iter()
+                .any(|e| e.is_anchor && e.summary == summary)
+        {
+            let bytes = self.current_bytes();
+            let count = self.entries.len();
+            return HysteresisFoldReport {
+                folded: false,
+                entries_before: count,
+                entries_after: count,
+                bytes_before: bytes,
+                bytes_after: bytes,
+                anchor_breakpoints_preserved: self.entries.iter().filter(|e| e.is_anchor).count(),
+                folded_digest: None,
+            };
+        }
         self.entries.push(TacticalTurnEntry {
             tick,
             summary,
@@ -147,15 +166,19 @@ impl TacticalContextHysteresis {
         }
     }
 
-    /// Renders a prefix-stable compact context string suitable for Modal `HEAV3NS-FLOW` KV caching.
+    /// Renders a prefix-stable compact context string suitable for Modal `HEAV3NS-FLOW` KV caching:
+    /// immutable `ANCHOR` breakpoints come FIRST so `folded_prefix_summary` updates NEVER thrash
+    /// the cached KV prefix!
     pub fn render_stable_context(&self) -> String {
         let mut parts = Vec::with_capacity(self.entries.len() + 1);
+        for e in self.entries.iter().filter(|e| e.is_anchor) {
+            parts.push(format!("ANCHOR@{}:{}", e.tick, e.summary));
+        }
         if !self.folded_prefix_summary.is_empty() {
             parts.push(self.folded_prefix_summary.clone());
         }
-        for e in &self.entries {
-            let tag = if e.is_anchor { "ANCHOR" } else { "T" };
-            parts.push(format!("{tag}@{}:{}", e.tick, e.summary));
+        for e in self.entries.iter().filter(|e| !e.is_anchor) {
+            parts.push(format!("T@{}:{}", e.tick, e.summary));
         }
         let joined = parts.join(" | ");
         if joined.len() > self.max_bytes {

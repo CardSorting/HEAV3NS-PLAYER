@@ -476,6 +476,7 @@ pub async fn run_cli(args: Vec<String>) -> Result<i32, PlayerError> {
                 .await
                 .map_err(|e| PlayerError::StorageIo(format!("bind {addr} failed: {e}")))?;
             println!("HEAV3NS-PLAYER Roleplay & Emergence Control Plane listening on http://{addr}");
+            println!("  Observatory Cockpit: http://{addr}/");
             println!(
                 "  Primary AI Gateway : {flow_endpoint} (modal={}, model={flow_model})",
                 is_modal_url(&flow_endpoint)

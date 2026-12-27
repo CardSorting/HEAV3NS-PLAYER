@@ -263,6 +263,14 @@ impl LivingWorldSandboxEnv {
             classify_relationship_label(edge.affinity, edge.trust, edge.interactions).to_string();
         edge.last_note = note.chars().take(96).collect();
     }
+
+    fn push_notable_moment(&mut self, moment: String) {
+        self.notable_moments.push(moment);
+        if self.notable_moments.len() > 128 {
+            let excess = self.notable_moments.len() - 128;
+            self.notable_moments.drain(0..excess);
+        }
+    }
 }
 
 impl ILivingWorldEnv for LivingWorldSandboxEnv {
@@ -506,7 +514,15 @@ impl ILivingWorldEnv for LivingWorldSandboxEnv {
                 );
                 let (aff_d, trust_d) = compute_relationship_delta(emotion, nov, true, clean);
                 self.bump_relationship(&speaker_name, target, aff_d, trust_d, clean);
-                self.notable_moments.push(format!(
+                // Being entrusted with a private whisper immediately shifts the listener's impression too!
+                self.bump_relationship(
+                    target,
+                    &speaker_name,
+                    aff_d * 0.65,
+                    trust_d * 0.75,
+                    &format!("Received private whisper: {clean}"),
+                );
+                self.push_notable_moment(format!(
                     "tick {}: {} ({}) whispered privately to {}",
                     self.tick, speaker_name, speaker_model, target
                 ));
@@ -529,7 +545,7 @@ impl ILivingWorldEnv for LivingWorldSandboxEnv {
                 emotion.to_string(),
                 0.95,
             );
-            self.notable_moments.push(format!(
+            self.push_notable_moment(format!(
                 "tick {}: {} rolled d20={} ({})",
                 self.tick, speaker_name, roll.roll, roll.label
             ));
@@ -552,7 +568,7 @@ impl ILivingWorldEnv for LivingWorldSandboxEnv {
                     emotion.to_string(),
                     0.92,
                 );
-                self.notable_moments.push(format!(
+                self.push_notable_moment(format!(
                     "tick {}: {} advanced to Chapter {} ({})",
                     self.tick, speaker_name, self.story_chapter, choice_label
                 ));
@@ -562,7 +578,7 @@ impl ILivingWorldEnv for LivingWorldSandboxEnv {
         if let Some(mood) = social.change_mood {
             if mood != self.room_mood {
                 self.room_mood = mood;
-                self.notable_moments.push(format!(
+                self.push_notable_moment(format!(
                     "tick {}: {} shifted room lighting mood to {}",
                     self.tick,
                     speaker_name,
@@ -574,7 +590,7 @@ impl ILivingWorldEnv for LivingWorldSandboxEnv {
         if let Some(ref dest_world) = social.travel_world_slug {
             if dest_world != &self.world_key {
                 self.world_key = dest_world.clone();
-                self.notable_moments.push(format!(
+                self.push_notable_moment(format!(
                     "tick {}: {} led the group across Elrios to {}",
                     self.tick, speaker_name, dest_world
                 ));

@@ -45,25 +45,50 @@ async function discoverTargetWs() {
 }
 
 class SimpleCdpClient {
-  constructor(ws) {
+  constructor(ws, timeoutMs = 5000) {
     this.ws = ws;
+    this.timeoutMs = timeoutMs;
     this.nextId = 1;
     this.pending = new Map();
+    const failAll = (reason) => {
+      for (const [, entry] of this.pending) {
+        clearTimeout(entry.timer);
+        entry.reject(new Error(reason));
+      }
+      this.pending.clear();
+    };
+    ws.addEventListener("close", () => failAll("CDP WebSocket closed"));
+    ws.addEventListener("error", () => failAll("CDP WebSocket error"));
     ws.addEventListener("message", (ev) => {
-      const msg = JSON.parse(String(ev.data));
+      let msg;
+      try {
+        msg = JSON.parse(String(ev.data));
+      } catch {
+        return;
+      }
       if (msg.id && this.pending.has(msg.id)) {
-        const { resolve, reject } = this.pending.get(msg.id);
+        const entry = this.pending.get(msg.id);
         this.pending.delete(msg.id);
-        if (msg.error) reject(new Error(msg.error.message || "CDP error"));
-        else resolve(msg.result);
+        clearTimeout(entry.timer);
+        if (msg.error) entry.reject(new Error(msg.error.message || "CDP error"));
+        else entry.resolve(msg.result);
       }
     });
   }
 
   send(method, params = {}) {
+    if (this.ws.readyState !== 1) {
+      return Promise.reject(new Error(`CDP socket not open (state=${this.ws.readyState})`));
+    }
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        if (this.pending.has(id)) {
+          this.pending.delete(id);
+          reject(new Error(`CDP command timed out after ${this.timeoutMs}ms: ${method}`));
+        }
+      }, this.timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
   }

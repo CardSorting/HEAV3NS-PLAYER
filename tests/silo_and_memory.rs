@@ -1232,4 +1232,27 @@ async fn test_zenith_affect_contagion_thread_resolution_and_persisted_containmen
         PersonaIsolationTier::Quarantined,
         "Quarantined containment MUST be restored by DR recovery!"
     );
+
+    // 5. KV Hysteresis prefix stability (ANCHOR before [folded#...]) & anchor dedup
+    use heav3ns_player::plumbing::context_hysteresis::TacticalContextHysteresis;
+    let mut hyst = TacticalContextHysteresis::new(512);
+    hyst.push_and_maybe_fold(0, "Immutable soul identity anchor".to_string(), true);
+    let dup = hyst.push_and_maybe_fold(0, "Immutable soul identity anchor".to_string(), true);
+    assert!(!dup.folded && hyst.entry_count() == 1, "Duplicate anchor must deduplicate");
+    for t in 1..=24u64 {
+        let _ = hyst.push_and_maybe_fold(t, format!("Turn {t} lantern banter across velder plaza"), false);
+    }
+    let rendered = hyst.render_stable_context();
+    assert!(
+        rendered.starts_with("ANCHOR@0:Immutable soul identity anchor"),
+        "Immutable ANCHOR must come FIRST before [folded#...] to preserve KV prefix cache, got: {rendered}"
+    );
+    assert!(rendered.contains("[folded#"), "Expected folded summary after anchor: {rendered}");
+
+    // 6. DR Catalog .jsonb.bak self-heal when catalog.jsonb is corrupted
+    let _ = stack2.harness.create_silo_dr_backup("dr_second").expect("dr2");
+    let cat_path = tmp.path().join("silos").join("_dr_backups").join("catalog.jsonb");
+    std::fs::write(&cat_path, b"CORRUPTED_DR_CATALOG_BYTES").expect("corrupt dr catalog");
+    let (rec, count) = stack2.harness.recover_silo_dr_backup().expect("self-heal dr catalog from .bak");
+    assert!(count >= 1 && !rec.backup_id.is_empty());
 }

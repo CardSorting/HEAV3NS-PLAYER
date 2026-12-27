@@ -7,13 +7,16 @@
 
 use crate::domain::chronicle_types::{SiloDrBackupRecord, SiloDrScrubReport};
 use crate::domain::errors::PlayerError;
+use crate::infrastructure::silo_pool_support::{
+    read_jsonb_with_bak_self_heal, write_atomic_jsonb_with_bak,
+};
 use crate::plumbing::crc32::{now_ms, sha256_hex};
-use meow_joy::plumbing::jsonb::{decode_jsonb_or_json, encode_jsonb_document};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const DR_CATALOG_FILENAME: &str = "catalog.jsonb";
 const MAX_DR_BACKUPS: usize = 24;
@@ -28,6 +31,7 @@ pub struct SiloDrVault {
     mem_catalog: Mutex<DrCatalog>,
     mem_blobs: Mutex<BTreeMap<String, Vec<u8>>>,
     io_lock: Mutex<()>,
+    seq_nonce: AtomicU64,
 }
 
 impl SiloDrVault {
@@ -37,6 +41,7 @@ impl SiloDrVault {
             mem_catalog: Mutex::new(DrCatalog::default()),
             mem_blobs: Mutex::new(BTreeMap::new()),
             io_lock: Mutex::new(()),
+            seq_nonce: AtomicU64::new(1),
         }
     }
 
@@ -49,6 +54,7 @@ impl SiloDrVault {
             mem_catalog: Mutex::new(DrCatalog::default()),
             mem_blobs: Mutex::new(BTreeMap::new()),
             io_lock: Mutex::new(()),
+            seq_nonce: AtomicU64::new(1),
         })
     }
 
@@ -64,12 +70,7 @@ impl SiloDrVault {
     fn load_catalog_locked(&self) -> DrCatalog {
         if let Some(ref root) = self.root {
             let p = root.join(DR_CATALOG_FILENAME);
-            if let Ok(bytes) = fs::read(&p) {
-                if let Ok(cat) = decode_jsonb_or_json::<DrCatalog>(&bytes) {
-                    return cat;
-                }
-            }
-            DrCatalog::default()
+            read_jsonb_with_bak_self_heal::<DrCatalog>(&p).unwrap_or_default()
         } else {
             self.mem_catalog.lock().clone()
         }
@@ -77,9 +78,7 @@ impl SiloDrVault {
 
     fn save_catalog_locked(&self, cat: &DrCatalog) -> Result<(), PlayerError> {
         if let Some(ref root) = self.root {
-            let (bytes, _) = encode_jsonb_document(cat)
-                .map_err(|e| PlayerError::StorageIo(format!("dr catalog encode failed: {e}")))?;
-            Self::write_atomic(&root.join(DR_CATALOG_FILENAME), &bytes)?;
+            let _ = write_atomic_jsonb_with_bak(&root.join(DR_CATALOG_FILENAME), cat, "dr_catalog")?;
         } else {
             *self.mem_catalog.lock() = cat.clone();
         }
@@ -94,8 +93,10 @@ impl SiloDrVault {
     ) -> Result<SiloDrBackupRecord, PlayerError> {
         let _guard = self.io_lock.lock();
         let ts = now_ms();
+        let nonce = self.seq_nonce.fetch_add(1, Ordering::Relaxed);
         let sha = sha256_hex(payload_bytes);
-        let backup_id = format!("dr-{ts}-{}", &sha[..8]);
+        let short_sha: String = sha.chars().take(8).collect();
+        let backup_id = format!("dr-{ts}-{nonce}-{short_sha}");
         let filename = format!("{backup_id}.jsonb");
 
         if let Some(ref root) = self.root {

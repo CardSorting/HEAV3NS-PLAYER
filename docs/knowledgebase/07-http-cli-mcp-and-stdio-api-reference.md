@@ -39,6 +39,7 @@ Complete operational surface for **HEAV3NS-PLAYER** across its CLI binary, 34-ro
 
 | Method & Path | Description |
 | :--- | :--- |
+| `GET /` | Zero-dependency live interactive Roleplay & Emergence Observatory Cockpit UI (`src/ui/http_cockpit.rs`) |
 | `GET /healthz` | Liveness probe (`status: "ok"`, `mode: "roleplay_emergence_observatory"`) |
 | `GET /metrics` | Prometheus `0.0.4` counters & gauges (`ticks`, `public_messages`, `whispers`, `emotes`, `human_yields`, `reflex_avg_us`, `flow_live_calls`, `flow_cached_tokens`) |
 | `GET /v1/player/state` | Active posture, override latch, directive, registered personas & counters |

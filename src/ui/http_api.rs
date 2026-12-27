@@ -10,6 +10,7 @@ use crate::domain::persona_types::AgentPersona;
 use crate::personas::blueprint::PersonaSpawnOptions;
 use crate::personas::factory::CohortFactory;
 use crate::plumbing::world_atlas::plan_world_route;
+use crate::ui::http_cockpit::handle_cockpit_html;
 use crate::ui::http_silo_routes::{
     handle_advance_phase, handle_consolidate_silo, handle_dr_recover, handle_dr_scrub,
     handle_dr_snapshot, handle_get_phases, handle_inspect_silo, handle_list_chronicle,
@@ -175,6 +176,7 @@ fn default_ticks_per_round() -> u32 {
 
 pub fn route_catalog_entries() -> Vec<(&'static str, &'static str, &'static str)> {
     vec![
+        ("GET", "/", "Live interactive Roleplay & Emergence Observatory Cockpit UI"),
         ("GET", "/healthz", "Liveness probe"),
         ("GET", "/metrics", "Prometheus 0.0.4 metrics exposition"),
         ("GET", "/v1/player/routes", "Self-documenting HTTP route catalog"),
@@ -206,6 +208,7 @@ pub fn route_catalog_entries() -> Vec<(&'static str, &'static str, &'static str)
 
 pub fn build_router(state: ApiState) -> Router {
     Router::new()
+        .route("/", get(handle_cockpit_html))
         .route("/healthz", get(handle_healthz))
         .route("/metrics", get(handle_metrics))
         .route("/v1/player/routes", get(handle_routes))

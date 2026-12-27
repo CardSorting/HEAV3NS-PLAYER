@@ -1392,4 +1392,88 @@ async fn test_zenith_role_alternation_kv_chain_safety_and_cli_ergonomics() {
     .await
     .expect("dossier rena ok");
     assert_eq!(dossier_code, 0);
+
+    // Same-millisecond distinct directive dispatch (no silent drop!) + identical directive dedup
+    use heav3ns_player::core::social_reflex::SocialReflexController;
+    use heav3ns_player::domain::harness_types::{RoleplayDirective, RoleplayPosture, SocialStance};
+    let mut reflex = SocialReflexController::new();
+    let mut d_a = RoleplayDirective {
+        persona_id: cast[0].persona_id.clone(),
+        model_id: cast[0].model_id.clone(),
+        stance: SocialStance::ActiveBanter,
+        emotion: "intrigued".to_string(),
+        say: Some("First distinct line in the same millisecond!".to_string()),
+        issued_at_ms: 999_999,
+        ..RoleplayDirective::default()
+    };
+    let f1 = reflex.decide(&obs, &d_a, RoleplayPosture::RoleplayActive, 1.0 / 60.0);
+    assert!(f1.social.chat_line.is_some());
+    let f1_dup = reflex.decide(&obs, &d_a, RoleplayPosture::RoleplayActive, 1.0 / 60.0);
+    assert!(f1_dup.social.chat_line.is_none(), "Identical directive must still deduplicate");
+    d_a.say = Some("Second distinct line issued in the exact same millisecond!".to_string());
+    let f2 = reflex.decide(&obs, &d_a, RoleplayPosture::RoleplayActive, 1.0 / 60.0);
+    assert!(
+        f2.social.chat_line.is_some(),
+        "Distinct directive within same millisecond must NOT be silently dropped!"
+    );
+
+    // Whisper reciprocity: Aisha whispering to Raven updates BOTH Aisha->Raven and Raven->Aisha
+    let mut wh_social = heav3ns_player::domain::action_types::ElswordSocialDispatch::default();
+    wh_social.whisper_to = Some("Raven".to_string());
+    wh_social.whisper_text = Some("Keep the twilight seal hidden between us.".to_string());
+    let _ = world
+        .step_persona(
+            &cast[0].persona_id,
+            &elsword_client_core::client_session::PlayerInput::default(),
+            &wh_social,
+            "mischievous",
+        )
+        .expect("step whisper");
+    let em = world.build_emergence_report();
+    assert!(
+        em.relationships
+            .iter()
+            .any(|r| r.from_persona == "Raven" && r.to_persona == "Aisha" && r.interactions >= 1),
+        "Whispering to Raven must immediately record a reciprocal Raven->Aisha impression!"
+    );
+
+    // Interactive Observatory Cockpit UI served at GET /
+    use axum::body::Body;
+    use axum::http::Request;
+    use heav3ns_player::build_harness_stack;
+    use heav3ns_player::ui::http_api::{build_router, ApiState};
+    use http_body_util::BodyExt;
+    use std::sync::atomic::AtomicBool;
+    use tokio::sync::Mutex as TokioMutex;
+    use tower::ServiceExt;
+    let cockpit_tmp = tempfile::tempdir().expect("cockpit tmp");
+    let stack = build_harness_stack(
+        cockpit_tmp.path(),
+        RoleplayPosture::RoleplayActive,
+        FlowGatewayConfig {
+            base_url: "http://127.0.0.1:9".to_string(),
+            offline_fallback: true,
+            ..FlowGatewayConfig::default()
+        },
+    )
+    .expect("stack");
+    use heav3ns_player::domain::interfaces::{
+        IMicroSpatialSubstrate, IPersonaSiloPool, IWorldChronicleBlackboard,
+    };
+    let router = build_router(ApiState {
+        harness: Arc::new(TokioMutex::new(stack.harness)),
+        flow: Arc::clone(&stack.flow) as Arc<dyn IFlowRoleplayGateway>,
+        micro: Arc::clone(&stack.micro) as Arc<dyn IMicroSpatialSubstrate>,
+        silos: Arc::clone(&stack.silos) as Arc<dyn IPersonaSiloPool>,
+        chronicle: Arc::clone(&stack.chronicle) as Arc<dyn IWorldChronicleBlackboard>,
+        refresh_in_flight: Arc::new(AtomicBool::new(false)),
+    });
+    let resp = router
+        .oneshot(Request::builder().method("GET").uri("/").body(Body::empty()).expect("req"))
+        .await
+        .expect("resp");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let html_bytes = resp.into_body().collect().await.expect("body").to_bytes();
+    let html = String::from_utf8_lossy(&html_bytes);
+    assert!(html.contains("HEAV3NS-PLAYER") && html.contains("Scene Director"));
 }
